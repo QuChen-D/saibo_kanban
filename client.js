@@ -695,76 +695,71 @@ window.__ModuleLoader__.load({
     }
 
     const WS_CSS = `
-      .skd-panel { position:fixed; top:var(--dsh-frame-top-clearance,0px); right:0; bottom:0; width:400px; display:flex; flex-direction:column; background:var(--dsw-alias-bg-layer-1,#fff); border-left:1px solid var(--dsw-alias-border-l1,#e6e7eb); box-shadow:-16px 0 40px rgba(16,24,40,.14); pointer-events:auto; z-index:56; transform:translateX(100%); transition:transform .22s cubic-bezier(.4,0,.2,1); color:var(--dsw-alias-label-primary,#17181a); font-size:13px; }
-      .skd-panel.open { transform:none; }
-      .skd-panel * { box-sizing:border-box; }
+      .skw-tail { margin:10px 0 2px; font-size:12.5px; }
+      .skw-tail-head { display:inline-flex; align-items:center; gap:7px; padding:3px 9px 3px 7px; border:1px solid var(--dsw-alias-border-l1,#e6e7eb); border-radius:8px; background:var(--dsw-alias-bg-layer-1,#fff); color:var(--dsw-alias-label-secondary,#6b7280); cursor:pointer; font:inherit; font-size:12px; line-height:20px; }
+      .skw-tail-head:hover { border-color:var(--dsw-alias-border-l2,#c9ccd3); color:var(--dsw-alias-label-primary,#17181a); }
+      .skw-tail-head.on { color:var(--dsw-alias-brand-primary,#2563eb); border-color:var(--dsw-alias-brand-primary,#2563eb); }
+      .skw-tail-head .n { color:var(--dsw-alias-brand-primary,#2563eb); font-weight:650; }
+      .skw-tail-head .ch { font-size:10px; opacity:.75; }
 
-      .skd-handle { position:absolute; left:-19px; top:50%; margin-top:-36px; width:19px; height:72px; padding:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2px; border:1px solid var(--dsw-alias-border-l1,#e6e7eb); border-right:0; border-radius:9px 0 0 9px; background:var(--dsw-alias-bg-layer-1,#fff); color:var(--dsw-alias-label-secondary,#6b7280); box-shadow:-4px 0 12px rgba(16,24,40,.10); cursor:pointer; font:inherit; font-size:11px; line-height:1; }
-      .skd-handle:hover { color:var(--dsw-alias-brand-primary,#2563eb); border-color:var(--dsw-alias-brand-primary,#2563eb); }
-      .skd-handle .ch { font-size:13px; opacity:.9; }
-      .skd-badge { min-width:15px; height:15px; padding:0 4px; border-radius:8px; background:var(--dsw-alias-brand-primary,#2563eb); color:#fff; font-size:10px; font-weight:700; display:flex; align-items:center; justify-content:center; }
+      .skw-box { margin-top:8px; border:1px solid var(--dsw-alias-border-l1,#e6e7eb); border-radius:11px; background:var(--dsw-alias-bg-layer-1,#fff); overflow:hidden; display:flex; flex-direction:column; }
+      .skw-box-bar { display:flex; align-items:center; gap:8px; padding:7px 10px; border-bottom:1px solid var(--dsw-alias-border-l1,#e6e7eb); }
+      .skw-topic { font-size:11.5px; color:var(--dsw-alias-label-secondary,#6b7280); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:52%; }
+      .skw-grow { flex:1; }
+      .skw-seg { display:inline-flex; border:1px solid var(--dsw-alias-border-l1,#e6e7eb); border-radius:7px; overflow:hidden; }
+      .skw-seg button { border:0; background:transparent; color:var(--dsw-alias-label-secondary,#6b7280); font:inherit; font-size:11px; padding:1px 8px; cursor:pointer; }
+      .skw-seg button + button { border-left:1px solid var(--dsw-alias-border-l1,#e6e7eb); }
+      .skw-seg button.on { background:var(--dsw-alias-brand-primary,#2563eb); color:#fff; }
+      .skw-icon { border:0; background:transparent; color:var(--dsw-alias-label-secondary,#6b7280); cursor:pointer; font:inherit; font-size:12px; line-height:1; width:22px; height:22px; border-radius:6px; display:inline-flex; align-items:center; justify-content:center; flex:none; }
+      .skw-icon:hover { background:var(--dsw-alias-bg-layer-2,#f3f4f6); color:var(--dsw-alias-label-primary,#17181a); }
 
-      .skd-grip { position:absolute; left:-2px; top:0; bottom:0; width:5px; cursor:col-resize; z-index:3; }
-      .skd-grip:hover { background:rgba(37,99,235,.35); }
+      .skw-body { position:relative; display:flex; flex-direction:column; }
+      .skw-canvas { position:relative; height:340px; }
+      .skw-canvas svg { position:absolute; inset:0; width:100%; height:100%; overflow:visible; }
 
-      .skd-top { flex:none; display:flex; align-items:center; gap:8px; padding:9px 10px 9px 12px; border-bottom:1px solid var(--dsw-alias-border-l1,#e6e7eb); }
-      .skd-topic { font-size:12px; color:var(--dsw-alias-label-secondary,#6b7280); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:48%; }
-      .skd-meta { font-size:11px; color:var(--dsw-alias-label-secondary,#6b7280); flex:none; }
-      .skd-grow { flex:1; }
-      .skd-seg { display:inline-flex; border:1px solid var(--dsw-alias-border-l1,#e6e7eb); border-radius:7px; overflow:hidden; }
-      .skd-seg button { border:0; background:transparent; color:var(--dsw-alias-label-secondary,#6b7280); font:inherit; font-size:11.5px; padding:2px 9px; cursor:pointer; }
-      .skd-seg button + button { border-left:1px solid var(--dsw-alias-border-l1,#e6e7eb); }
-      .skd-seg button.on { background:var(--dsw-alias-brand-primary,#2563eb); color:#fff; }
-      .skd-icon { border:0; background:transparent; color:var(--dsw-alias-label-secondary,#6b7280); cursor:pointer; font:inherit; font-size:13px; line-height:1; width:24px; height:24px; border-radius:6px; display:inline-flex; align-items:center; justify-content:center; flex:none; }
-      .skd-icon:hover { background:var(--dsw-alias-bg-layer-2,#f3f4f6); color:var(--dsw-alias-label-primary,#17181a); }
+      .skw-self { position:absolute; display:flex; flex-direction:column; justify-content:center; gap:2px; padding:0 10px; background:var(--dsw-alias-bg-layer-1,#fff); border:1px solid var(--dsw-alias-brand-primary,#2563eb); border-radius:12px; box-shadow:0 6px 20px rgba(37,99,235,.16); }
+      .skw-self-top { display:flex; align-items:center; gap:6px; width:100%; }
+      .skw-self-title { font-weight:650; font-size:12.5px; line-height:1.3; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+      .skw-self-sub { margin-left:21px; font-size:10.5px; color:var(--dsw-alias-label-secondary,#6b7280); }
 
-      .skd-body { flex:1; min-height:0; position:relative; display:flex; flex-direction:column; }
-      .skd-canvas { flex:1; min-height:280px; position:relative; }
-      .skd-canvas svg { position:absolute; inset:0; width:100%; height:100%; overflow:visible; }
+      .skw-node { position:absolute; display:flex; align-items:flex-start; gap:6px; padding:5px 13px 5px 7px; background:var(--dsw-alias-bg-layer-1,#fff); border:1px solid var(--dsw-alias-border-l2,#d4d8e0); border-radius:9px; box-shadow:0 1px 3px rgba(16,24,40,.05); cursor:pointer; transition:border-color .15s, box-shadow .15s; }
+      .skw-node:hover { border-color:var(--dsw-alias-brand-primary,#2563eb); box-shadow:0 4px 14px rgba(16,24,40,.12); }
+      .skw-node.sel { border-color:var(--dsw-alias-brand-primary,#2563eb); box-shadow:0 0 0 3px rgba(37,99,235,.15), 0 6px 18px rgba(37,99,235,.16); }
+      .skw-node .tx { overflow:hidden; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; line-height:1.28; }
+      .skw-kb { width:15px; height:15px; border-radius:4px; flex:none; display:inline-flex; align-items:center; justify-content:center; font-size:9px; font-weight:700; color:#fff; margin-top:1px; }
+      .skw-dot { position:absolute; top:5px; right:5px; width:6px; height:6px; border-radius:50%; }
+      .skw-more { position:absolute; left:50%; bottom:4px; transform:translateX(-50%); font-size:11px; color:var(--dsw-alias-label-secondary,#6b7280); }
 
-      .skd-self { position:absolute; display:flex; flex-direction:column; justify-content:center; gap:2px; padding:0 10px; background:var(--dsw-alias-bg-layer-1,#fff); border:1px solid var(--dsw-alias-brand-primary,#2563eb); border-radius:12px; box-shadow:0 6px 20px rgba(37,99,235,.16); }
-      .skd-self-top { display:flex; align-items:center; gap:6px; width:100%; }
-      .skd-self-title { font-weight:650; font-size:12.5px; line-height:1.3; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-      .skd-self-sub { margin-left:21px; font-size:10.5px; color:var(--dsw-alias-label-secondary,#6b7280); }
+      .skw-sheet { border-top:1px solid var(--dsw-alias-border-l1,#e6e7eb); padding:9px 12px 10px; max-height:260px; overflow:auto; }
+      .skw-sheet .k { font-size:10.5px; color:var(--dsw-alias-label-secondary,#6b7280); letter-spacing:.3px; }
+      .skw-sheet h3 { margin:4px 0 6px; font-size:13px; line-height:1.4; }
+      .skw-pills { display:flex; gap:6px; flex-wrap:wrap; margin-bottom:8px; }
+      .skw-pill { display:inline-flex; align-items:center; gap:5px; padding:1px 7px; border-radius:999px; background:var(--dsw-alias-bg-layer-2,#f2f4f8); color:var(--dsw-alias-label-secondary,#6b7280); font-size:11px; }
+      .skw-pill .d { width:6px; height:6px; border-radius:50%; }
+      .skw-sheet p { margin:0 0 8px; font-size:12.5px; line-height:1.6; }
+      .skw-acts { display:flex; gap:7px; flex-wrap:wrap; }
+      .skw-b { border:1px solid var(--dsw-alias-border-l1,#e6e7eb); background:var(--dsw-alias-bg-layer-1,#fff); color:inherit; border-radius:7px; padding:3px 10px; font:inherit; font-size:12px; cursor:pointer; }
+      .skw-b:hover { border-color:var(--dsw-alias-border-l2,#c9ccd3); }
+      .skw-b.primary { background:var(--dsw-alias-brand-primary,#2563eb); border-color:var(--dsw-alias-brand-primary,#2563eb); color:#fff; }
+      .skw-b.danger { color:var(--dsw-alias-state-error-primary,#dc2626); }
+      .skw-edit { display:flex; flex-direction:column; gap:6px; }
+      .skw-edit input, .skw-edit select, .skw-edit textarea { border:1px solid var(--dsw-alias-border-l1,#e6e7eb); border-radius:7px; padding:5px 8px; background:var(--dsw-alias-bg-layer-1,#fff); color:inherit; font:inherit; font-size:12.5px; outline:none; width:100%; }
+      .skw-edit textarea { min-height:66px; resize:vertical; }
 
-      .skd-node { position:absolute; display:flex; align-items:flex-start; gap:6px; padding:5px 13px 5px 7px; background:var(--dsw-alias-bg-layer-1,#fff); border:1px solid var(--dsw-alias-border-l2,#d4d8e0); border-radius:9px; box-shadow:0 1px 3px rgba(16,24,40,.05); cursor:pointer; transition:border-color .15s, box-shadow .15s; }
-      .skd-node:hover { border-color:var(--dsw-alias-brand-primary,#2563eb); box-shadow:0 4px 14px rgba(16,24,40,.12); }
-      .skd-node.sel { border-color:var(--dsw-alias-brand-primary,#2563eb); box-shadow:0 0 0 3px rgba(37,99,235,.15), 0 6px 18px rgba(37,99,235,.16); }
-      .skd-node .tx { overflow:hidden; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; line-height:1.28; }
-      .skd-kb { width:15px; height:15px; border-radius:4px; flex:none; display:inline-flex; align-items:center; justify-content:center; font-size:9px; font-weight:700; color:#fff; margin-top:1px; }
-      .skd-dot { position:absolute; top:5px; right:5px; width:6px; height:6px; border-radius:50%; }
-      .skd-more { position:absolute; left:50%; bottom:6px; transform:translateX(-50%); font-size:11px; color:var(--dsw-alias-label-secondary,#6b7280); }
-
-      .skd-sheet { flex:none; border-top:1px solid var(--dsw-alias-border-l1,#e6e7eb); background:var(--dsw-alias-bg-layer-1,#fff); padding:10px 12px 11px; box-shadow:0 -8px 22px rgba(16,24,40,.05); max-height:48%; overflow:auto; }
-      .skd-sheet .k { font-size:10.5px; color:var(--dsw-alias-label-secondary,#6b7280); letter-spacing:.3px; }
-      .skd-sheet h3 { margin:4px 0 6px; font-size:13.5px; line-height:1.4; }
-      .skd-pills { display:flex; gap:6px; flex-wrap:wrap; margin-bottom:8px; }
-      .skd-pill { display:inline-flex; align-items:center; gap:5px; padding:1px 7px; border-radius:999px; background:var(--dsw-alias-bg-layer-2,#f2f4f8); color:var(--dsw-alias-label-secondary,#6b7280); font-size:11px; }
-      .skd-pill .d { width:6px; height:6px; border-radius:50%; }
-      .skd-sheet p { margin:0 0 8px; font-size:12.5px; line-height:1.6; }
-      .skd-acts { display:flex; gap:7px; flex-wrap:wrap; }
-      .skd-b { border:1px solid var(--dsw-alias-border-l1,#e6e7eb); background:var(--dsw-alias-bg-layer-1,#fff); color:inherit; border-radius:7px; padding:4px 11px; font:inherit; font-size:12px; cursor:pointer; }
-      .skd-b:hover { border-color:var(--dsw-alias-border-l2,#c9ccd3); }
-      .skd-b.primary { background:var(--dsw-alias-brand-primary,#2563eb); border-color:var(--dsw-alias-brand-primary,#2563eb); color:#fff; }
-      .skd-b.danger { color:var(--dsw-alias-state-error-primary,#dc2626); }
-      .skd-edit { display:flex; flex-direction:column; gap:6px; }
-      .skd-edit input, .skd-edit select, .skd-edit textarea { border:1px solid var(--dsw-alias-border-l1,#e6e7eb); border-radius:7px; padding:5px 8px; background:var(--dsw-alias-bg-layer-1,#fff); color:inherit; font:inherit; font-size:12.5px; outline:none; width:100%; }
-      .skd-edit textarea { min-height:70px; resize:vertical; }
-
-      .skd-list { flex:1; min-height:0; overflow:auto; padding:6px 10px 14px; }
-      .skd-sect { display:flex; align-items:baseline; gap:8px; margin:10px 0 5px; padding-bottom:4px; border-bottom:1px solid var(--dsw-alias-border-l1,#e6e7eb); font-size:11.5px; font-weight:650; color:var(--dsw-alias-label-secondary,#6b7280); }
-      .skd-sect:first-child { margin-top:0; }
-      .skd-sect-x { margin-left:auto; font-weight:500; }
-      .skd-row { padding:6px 8px; border-radius:8px; cursor:pointer; }
-      .skd-row:hover { background:var(--dsw-alias-bg-layer-2,#f5f7fb); }
-      .skd-row.sel { background:rgba(37,99,235,.07); }
-      .skd-row-t { display:flex; align-items:baseline; gap:7px; font-weight:600; font-size:12.5px; }
-      .skd-row-s { color:var(--dsw-alias-label-secondary,#6b7280); font-size:11px; margin-top:2px; }
-      .skd-empty { padding:26px 16px; text-align:center; color:var(--dsw-alias-label-secondary,#6b7280); font-size:12.5px; line-height:1.6; white-space:pre-line; }
-      .skd-terms { color:var(--dsw-alias-label-secondary,#6b7280); font-size:11px; border-bottom:1px dashed var(--dsw-alias-border-l1,#e6e7eb); padding-bottom:6px; margin-bottom:4px; }
+      .skw-list { padding:6px 10px 12px; max-height:340px; overflow:auto; }
+      .skw-sect { display:flex; align-items:baseline; gap:8px; margin:8px 0 4px; padding-bottom:4px; border-bottom:1px solid var(--dsw-alias-border-l1,#e6e7eb); font-size:11px; font-weight:650; color:var(--dsw-alias-label-secondary,#6b7280); }
+      .skw-sect:first-child { margin-top:0; }
+      .skw-sect-x { margin-left:auto; font-weight:500; }
+      .skw-row { padding:5px 8px; border-radius:7px; cursor:pointer; }
+      .skw-row:hover { background:var(--dsw-alias-bg-layer-2,#f5f7fb); }
+      .skw-row.sel { background:rgba(37,99,235,.07); }
+      .skw-row-t { display:flex; align-items:baseline; gap:7px; font-weight:600; font-size:12.5px; }
+      .skw-row-s { color:var(--dsw-alias-label-secondary,#6b7280); font-size:11px; margin-top:2px; }
+      .skw-empty { padding:20px 12px; text-align:center; color:var(--dsw-alias-label-secondary,#6b7280); font-size:12px; line-height:1.6; white-space:pre-line; }
+      .skw-terms { color:var(--dsw-alias-label-secondary,#6b7280); font-size:11px; border-bottom:1px dashed var(--dsw-alias-border-l1,#e6e7eb); padding-bottom:5px; margin-bottom:4px; }
     `;
 
-    /** 图上的六个坑位：按权重依次坐进去，角度避开中心卡的左右两侧，免得卡片压到中心。 */
+    /** 图上六个坑位：按权重依次坐进去，角度避开中心卡的左右两侧。 */
     const SLOTS = [
       { deg: 150, r: 145 },
       { deg: 30, r: 145 },
@@ -776,9 +771,6 @@ window.__ModuleLoader__.load({
     const DESIGN_W = 408;
     const DESIGN_H = 440;
     const MAX_NODES = 6;
-    const DRAWER_MIN = 320;
-    const DRAWER_MAX = 760;
-    const DRAWER_DEFAULT = 400;
 
     const KIND_CHAR = { task: '任', decision: '决', pitfall: '坑', design: '设' };
     const KIND_COLOR = { task: '#94a3b8', decision: '#7c3aed', pitfall: '#f97316', design: '#0ea5e9' };
@@ -792,105 +784,95 @@ window.__ModuleLoader__.load({
     });
     const nodeFont = index => (index < 3 ? 11.5 : index < 5 ? 10.5 : 10);
 
-    const clampDrawer = px => Math.min(DRAWER_MAX, Math.max(DRAWER_MIN, Math.round(px)));
-
-    function readStored() {
-      try {
-        const raw = window.localStorage.getItem('saibo.workspace');
-        if (!raw) return null;
-        const parsed = JSON.parse(raw);
-        return parsed && typeof parsed === 'object' ? parsed : null;
-      } catch { return null; }
-    }
-
-    const stored = readStored() || {};
-    const drawerStore = {
-      open: stored.open === true,
-      width: clampDrawer(Number.isFinite(stored.width) ? stored.width : DRAWER_DEFAULT),
-      view: 'graph',
+    /** 工作区数据所有轮共一份；只有最新一轮负责渲染。 */
+    const wsStore = {
       sessionId: '',
-      loading: false,
-      error: '',
       data: null,
-      loadedAt: 0
+      error: '',
+      loading: false,
+      loadedAt: 0,
+      view: 'graph',
+      open: false
     };
-    const drawerListeners = new Set();
+    const wsListeners = new Set();
 
-    /** 兜底：输入框锚点没挂上时，问一下右栏当前在哪个会话。 */
-    let sessionFallback = () => '';
-
-    function drawerPatch(patch) {
-      Object.assign(drawerStore, patch);
-      for (const listener of Array.from(drawerListeners)) listener();
+    function wsPatch(patch) {
+      Object.assign(wsStore, patch);
+      for (const listener of Array.from(wsListeners)) listener();
     }
 
-    function persistDrawer() {
-      try {
-        window.localStorage.setItem('saibo.workspace', JSON.stringify({
-          open: drawerStore.open,
-          width: drawerStore.width
-        }));
-      } catch { /* 存不下就算了 */ }
-    }
-
-    function useDrawerStore() {
+    function useWsStore() {
       const [, bump] = useState(0);
       useEffect(() => {
         const listener = () => bump(value => value + 1);
-        drawerListeners.add(listener);
-        return () => { drawerListeners.delete(listener); };
+        wsListeners.add(listener);
+        return () => { wsListeners.delete(listener); };
       }, []);
-      return drawerStore;
+      return wsStore;
     }
 
     function loadWorkspace(sessionId) {
-      const sid = sessionId || sessionFallback();
-      if (!sid) { drawerPatch({ loading: false, error: '还没有打开的会话', data: null }); return; }
-      drawerPatch({ loading: true, error: '' });
-      api('workspace', { sessionId: sid })
-        .then(result => drawerPatch({ loading: false, data: result, error: '', loadedAt: Date.now() }))
-        .catch(error => drawerPatch({
+      if (!sessionId) { wsPatch({ loading: false, error: '还没有打开的会话', data: null }); return; }
+      wsPatch({ loading: true, error: '' });
+      api('workspace', { sessionId })
+        .then(result => wsPatch({ loading: false, data: result, error: '', loadedAt: Date.now() }))
+        .catch(error => wsPatch({
           loading: false,
           data: null,
           error: error && error.message ? error.message : '检索失败'
         }));
     }
 
-    /** 挂在输入框下面，只为拿到当前会话 id；不渲染任何东西。 */
-    function SessionAnchor(props) {
-      const sessionId = props && props.sessionId ? props.sessionId : '';
-      useEffect(() => {
-        if (!sessionId || drawerStore.sessionId === sessionId) return;
-        drawerPatch({ sessionId, data: null, loadedAt: 0, error: '' });
-        if (drawerStore.open) loadWorkspace(sessionId);
-      }, [sessionId]);
-      return null;
+    /** 每个会话里最大的轮次序号；只有它渲染工作区，翻到旧轮不重复画。 */
+    const latestTurn = new Map();
+    const turnListeners = new Set();
+
+    function noteTurn(sessionId, seq) {
+      if (!sessionId || !Number.isFinite(seq)) return;
+      const current = latestTurn.get(sessionId);
+      if (current !== undefined && current >= seq) return;
+      latestTurn.set(sessionId, seq);
+      for (const listener of Array.from(turnListeners)) listener();
     }
 
-    /** 右侧抽屉：左边一条竖向拉手，推一下收进去，再拉一下出来。 */
-    function WorkspaceDrawer() {
-      const store = useDrawerStore();
+    function useLatestTurn(sessionId, seq) {
+      const [, bump] = useState(0);
+      useEffect(() => {
+        const listener = () => bump(value => value + 1);
+        turnListeners.add(listener);
+        return () => { turnListeners.delete(listener); };
+      }, []);
+      useEffect(() => { noteTurn(sessionId, seq); }, [sessionId, seq]);
+      if (!Number.isFinite(seq)) return true;
+      const latest = latestTurn.get(sessionId);
+      return latest === undefined || seq >= latest;
+    }
+
+    /** 一轮结束时挂在动作行上面的工作区。 */
+    function TurnWorkspaceTail(props) {
+      const sessionId = props && props.sessionId ? props.sessionId : '';
+      const seq = props && Number.isFinite(props.seq) ? props.seq : NaN;
+      const store = useWsStore();
+      const isLatest = useLatestTurn(sessionId, seq);
+
       const [selected, setSelected] = useState(null);
       const [editing, setEditing] = useState(null);
       const [saving, setSaving] = useState(false);
-      const [size, setSize] = useState({ w: DRAWER_DEFAULT - 2, h: DESIGN_H });
+      const [size, setSize] = useState({ w: 560, h: 340 });
       const canvasRef = useRef(null);
+
       const data = store.data;
       const nodes = (data && Array.isArray(data.nodes)) ? data.nodes : [];
       const changes = (data && Array.isArray(data.changes)) ? data.changes : [];
 
-      // 打开时补一次数据；超过 20 秒的旧数据也重取
       useEffect(() => {
-        if (!store.open) return;
-        const stale = !store.data || Date.now() - store.loadedAt > 20000;
-        if (stale) loadWorkspace(drawerStore.sessionId);
-      }, [store.open, store.sessionId]);
-
-      useEffect(() => {
-        if (store.open) return;
-        setSelected(null);
-        setEditing(null);
-      }, [store.open]);
+        if (!sessionId) return;
+        if (wsStore.sessionId !== sessionId) {
+          wsPatch({ sessionId, data: null, loadedAt: 0, error: '', open: false });
+          return;
+        }
+        if (!wsStore.data && !wsStore.loading) loadWorkspace(sessionId);
+      }, [sessionId]);
 
       useEffect(() => {
         if (!store.open || store.view !== 'graph') return undefined;
@@ -908,37 +890,18 @@ window.__ModuleLoader__.load({
         const observer = new ResizeObserver(measure);
         observer.observe(el);
         return () => observer.disconnect();
-      }, [store.open, store.view, store.width, data]);
+      }, [store.open, store.view, data]);
 
       const toggle = useCallback(() => {
-        const next = !drawerStore.open;
-        drawerPatch({ open: next });
-        persistDrawer();
-        if (next && (!drawerStore.data || Date.now() - drawerStore.loadedAt > 20000)) {
-          loadWorkspace(drawerStore.sessionId);
-        }
-      }, []);
-
-      const startResize = useCallback(event => {
-        if (event.preventDefault) event.preventDefault();
-        const startX = event.clientX;
-        const startW = drawerStore.width;
-        const onMove = moveEvent => {
-          drawerPatch({ width: clampDrawer(startW + (startX - moveEvent.clientX)) });
-        };
-        const onUp = () => {
-          window.removeEventListener('mousemove', onMove);
-          window.removeEventListener('mouseup', onUp);
-          persistDrawer();
-        };
-        window.addEventListener('mousemove', onMove);
-        window.addEventListener('mouseup', onUp);
-      }, []);
+        const next = !wsStore.open;
+        wsPatch({ open: next });
+        if (next && (!wsStore.data || Date.now() - wsStore.loadedAt > 20000)) loadWorkspace(sessionId);
+      }, [sessionId]);
 
       const patchNode = useCallback((id, patch) => {
-        const base = drawerStore.data;
+        const base = wsStore.data;
         if (!base) return;
-        drawerPatch({
+        wsPatch({
           data: {
             ...base,
             nodes: (base.nodes || []).map(node => node.id === id ? { ...node, ...patch } : node),
@@ -948,9 +911,9 @@ window.__ModuleLoader__.load({
       }, []);
 
       const dropNode = useCallback(id => {
-        const base = drawerStore.data;
+        const base = wsStore.data;
         if (!base) return;
-        drawerPatch({
+        wsPatch({
           data: {
             ...base,
             nodes: (base.nodes || []).filter(node => node.id !== id),
@@ -1000,15 +963,19 @@ window.__ModuleLoader__.load({
         api('delete', { id: node.id }).then(() => dropNode(node.id)).catch(() => {});
       }, [dropNode]);
 
+      if (!isLatest) return null;
+      if (store.error && !data) return null;
+      if (!store.open && nodes.length === 0) return null;
+
       const focus = nodes.find(node => node.id === selected) || null;
 
       const graph = () => {
         const shown = nodes.slice(0, MAX_NODES);
         const restCount = nodes.length - shown.length;
-        const scale = Math.max(0.62, Math.min(1.35, Math.min(size.w / DESIGN_W, size.h / DESIGN_H)));
+        const scale = Math.max(0.62, Math.min(1.6, Math.min(size.w / DESIGN_W, size.h / DESIGN_H)));
         const cx = size.w / 2;
         const cy = size.h / 2;
-        const selfW = Math.min(190, Math.max(140, size.w * 0.42));
+        const selfW = Math.min(230, Math.max(150, size.w * 0.32));
         const selfH = 58;
         const placed = shown.map((node, index) => {
           const slot = SLOTS[Math.min(index, SLOTS.length - 1)];
@@ -1020,7 +987,7 @@ window.__ModuleLoader__.load({
             y: cy - slot.r * scale * Math.sin(rad)
           };
         });
-        return h('div', { className: 'skd-canvas', ref: canvasRef },
+        return h('div', { className: 'skw-canvas', ref: canvasRef },
           h('svg', null, placed.map(box => h('line', {
             key: 'l' + box.node.id,
             x1: cx, y1: cy, x2: box.x, y2: box.y,
@@ -1029,18 +996,18 @@ window.__ModuleLoader__.load({
             strokeOpacity: (0.3 + box.node.w * 0.6).toFixed(2)
           }))),
           h('div', {
-            className: 'skd-self',
+            className: 'skw-self',
             style: { left: cx - selfW / 2, top: cy - selfH / 2, width: selfW, height: selfH }
           },
-            h('div', { className: 'skd-self-top' },
-              h('span', { className: 'skd-kb', style: { background: '#2563eb' } }, '话'),
-              h('span', { className: 'skd-self-title', title: (data && data.topic) || '' }, (data && data.topic) || '本会话')
+            h('div', { className: 'skw-self-top' },
+              h('span', { className: 'skw-kb', style: { background: '#2563eb' } }, '话'),
+              h('span', { className: 'skw-self-title', title: (data && data.topic) || '' }, (data && data.topic) || '本会话')
             ),
-            h('div', { className: 'skd-self-sub' }, nodes.length + ' 条相关 · 本会话')
+            h('div', { className: 'skw-self-sub' }, nodes.length + ' 条相关 · 本会话')
           ),
           placed.map(box => h('div', {
             key: box.node.id,
-            className: 'skd-node' + (selected === box.node.id ? ' sel' : ''),
+            className: 'skw-node' + (selected === box.node.id ? ' sel' : ''),
             style: {
               left: box.x - box.w / 2, top: box.y - box.h / 2,
               width: box.w, height: box.h,
@@ -1049,49 +1016,49 @@ window.__ModuleLoader__.load({
             title: box.node.title,
             onClick: () => setSelected(box.node.id === selected ? null : box.node.id)
           },
-            h('span', { className: 'skd-kb', style: { background: KIND_COLOR[box.node.kind] || '#94a3b8' } }, KIND_CHAR[box.node.kind] || '卡'),
+            h('span', { className: 'skw-kb', style: { background: KIND_COLOR[box.node.kind] || '#94a3b8' } }, KIND_CHAR[box.node.kind] || '卡'),
             h('span', { className: 'tx', style: { fontSize: nodeFont(box.index) } }, box.node.title),
-            h('span', { className: 'skd-dot', style: { background: STATUS_COLOR[box.node.status] || '#9aa1ad' } })
+            h('span', { className: 'skw-dot', style: { background: STATUS_COLOR[box.node.status] || '#9aa1ad' } })
           )),
-          restCount > 0 ? h('div', { className: 'skd-more' }, '＋ ' + restCount + ' 条在列表里') : null
+          restCount > 0 ? h('div', { className: 'skw-more' }, '＋ ' + restCount + ' 条在列表里') : null
         );
       };
 
       const row = node => h('div', {
         key: node.id,
-        className: 'skd-row' + (selected === node.id ? ' sel' : ''),
+        className: 'skw-row' + (selected === node.id ? ' sel' : ''),
         onClick: () => setSelected(node.id === selected ? null : node.id)
       },
-        h('div', { className: 'skd-row-t' },
+        h('div', { className: 'skw-row-t' },
           h('span', null, KIND_CHAR[node.kind] || '卡'),
           h('span', { style: { flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, node.title)
         ),
-        h('div', { className: 'skd-row-s' },
+        h('div', { className: 'skw-row-s' },
           node.statusLabel + ' · ' + (node.scope || '未定范围')
           + (node.changed ? ' · 本轮改动' : '')
           + (node.reason && !node.changed ? ' · ' + node.reason : '')
         )
       );
 
-      const list = () => h('div', { className: 'skd-list' },
-        h('div', { className: 'skd-sect' }, h('span', null, '本轮改动'), h('span', { className: 'skd-sect-x' }, changes.length ? changes.length + ' 条' : '无')),
+      const list = () => h('div', { className: 'skw-list' },
+        h('div', { className: 'skw-sect' }, h('span', null, '本轮改动'), h('span', { className: 'skw-sect-x' }, changes.length ? changes.length + ' 条' : '无')),
         changes.length === 0
-          ? h('div', { className: 'skd-empty' }, '本轮没改看板。')
+          ? h('div', { className: 'skw-empty' }, '本轮没改看板。')
           : changes.map(row),
-        h('div', { className: 'skd-sect' }, h('span', null, '相关条目'), h('span', { className: 'skd-sect-x' }, nodes.length ? nodes.length + ' 条' : null)),
-        h('div', { className: 'skd-terms' },
+        h('div', { className: 'skw-sect' }, h('span', null, '相关条目'), h('span', { className: 'skw-sect-x' }, nodes.length ? nodes.length + ' 条' : null)),
+        h('div', { className: 'skw-terms' },
           '话题：' + (((data && data.terms) && data.terms.length) ? data.terms.join(' · ') : '（没有命中词）')),
         nodes.length === 0
-          ? h('div', { className: 'skd-empty' }, '看板上还没有和这段对话相关的条目。\n让我把结论记一条，下次这里就有东西。')
+          ? h('div', { className: 'skw-empty' }, '看板上还没有和这段对话相关的条目。')
           : nodes.map(row)
       );
 
       const sheet = () => {
         if (!focus) return null;
         if (editing && editing.id === focus.id) {
-          return h('div', { className: 'skd-sheet' },
+          return h('div', { className: 'skw-sheet' },
             h('div', { className: 'k' }, '编辑 · ' + editing.id),
-            h('div', { className: 'skd-edit' },
+            h('div', { className: 'skw-edit' },
               h('input', {
                 value: editing.title,
                 placeholder: '标题',
@@ -1106,83 +1073,79 @@ window.__ModuleLoader__.load({
                 placeholder: '正文：第一行是结论',
                 onChange: e => setEditing({ ...editing, body: e.target.value })
               }),
-              h('div', { className: 'skd-acts' },
-                h('button', { className: 'skd-b primary', disabled: saving, onClick: saveEdit }, saving ? '保存中…' : '保存'),
-                h('button', { className: 'skd-b', onClick: () => setEditing(null) }, '取消')
+              h('div', { className: 'skw-acts' },
+                h('button', { className: 'skw-b primary', disabled: saving, onClick: saveEdit }, saving ? '保存中…' : '保存'),
+                h('button', { className: 'skw-b', onClick: () => setEditing(null) }, '取消')
               )
             )
           );
         }
-        return h('div', { className: 'skd-sheet' },
+        return h('div', { className: 'skw-sheet' },
           h('div', { className: 'k' }, '卡片 · ' + focus.id),
           h('h3', null, focus.title),
-          h('div', { className: 'skd-pills' },
-            h('span', { className: 'skd-pill' },
+          h('div', { className: 'skw-pills' },
+            h('span', { className: 'skw-pill' },
               h('span', { className: 'd', style: { background: STATUS_COLOR[focus.status] || '#9aa1ad' } }),
               focus.statusLabel
             ),
-            h('span', { className: 'skd-pill' }, kindLabel(focus.kind)),
-            h('span', { className: 'skd-pill' }, focus.scope || '未定范围'),
-            h('span', { className: 'skd-pill' }, 'r' + focus.rev),
-            focus.changed ? h('span', { className: 'skd-pill' }, '本轮改动') : null
+            h('span', { className: 'skw-pill' }, kindLabel(focus.kind)),
+            h('span', { className: 'skw-pill' }, focus.scope || '未定范围'),
+            h('span', { className: 'skw-pill' }, 'r' + focus.rev),
+            focus.changed ? h('span', { className: 'skw-pill' }, '本轮改动') : null
           ),
           h('p', null, focus.body ? displayContent(focus.body) : '（没有正文）'),
           focus.historyLine ? h('p', { style: { fontSize: 11.5, opacity: .8 } }, focus.historyLine) : null,
-          h('div', { className: 'skd-acts' },
+          h('div', { className: 'skw-acts' },
             h('button', {
-              className: 'skd-b primary',
+              className: 'skw-b primary',
               onClick: () => setEditing({
                 id: focus.id, rev: focus.rev, title: focus.title, status: focus.status, body: focus.body || ''
               })
             }, '编辑'),
             focus.changed && focus.previousRev
-              ? h('button', { className: 'skd-b', onClick: () => rollback(focus) }, '回滚')
+              ? h('button', { className: 'skw-b', onClick: () => rollback(focus) }, '回滚')
               : null,
             focus.changed && focus.created
-              ? h('button', { className: 'skd-b danger', onClick: () => removeNode(focus) }, '删除')
+              ? h('button', { className: 'skw-b danger', onClick: () => removeNode(focus) }, '删除')
               : null,
             h('span', { style: { flex: 1 } }),
-            h('button', { className: 'skd-b', onClick: () => setSelected(null) }, '收起')
+            h('button', { className: 'skw-b', onClick: () => setSelected(null) }, '收起')
           )
         );
       };
 
-      return h('div', { style: { pointerEvents: 'none' } },
+      return h('div', { className: 'skw-tail' },
         h('style', null, WS_CSS),
-        h('div', { className: 'skd-panel' + (store.open ? ' open' : ''), style: { width: store.width } },
-          h('div', { className: 'skd-grip', onMouseDown: startResize, title: '拖动调整宽度' }),
-          h('button', {
-            className: 'skd-handle',
-            onClick: toggle,
-            title: store.open ? '收起工作区' : '展开工作区'
-          },
-            nodes.length ? h('span', { className: 'skd-badge' }, String(nodes.length)) : null,
-            h('span', { className: 'ch' }, store.open ? '›' : '‹')
-          ),
-          h('div', { className: 'skd-top' },
-            h('span', { className: 'skd-topic', title: (data && data.topic) || '' },
-              store.loading ? '读取中…' : ((data && data.topic) || '本会话')),
-            h('span', { className: 'skd-meta' }, nodes.length ? nodes.length + ' 条' : ''),
-            h('span', { className: 'skd-grow' }),
-            h('div', { className: 'skd-seg' },
-              h('button', { className: store.view === 'graph' ? 'on' : '', onClick: () => drawerPatch({ view: 'graph' }) }, '图'),
-              h('button', { className: store.view === 'list' ? 'on' : '', onClick: () => drawerPatch({ view: 'list' }) }, '列')
+        h('button', {
+          type: 'button',
+          className: 'skw-tail-head' + (store.open ? ' on' : ''),
+          onClick: toggle,
+          title: store.open ? '收起工作区' : '展开工作区'
+        },
+          h('span', { className: 'ch' }, store.open ? '▾' : '▸'),
+          h('span', null, '工作区'),
+          store.loading && !data
+            ? h('span', null, '…')
+            : nodes.length
+              ? h('span', { className: 'n' }, nodes.length + ' 条')
+              : null,
+          changes.length ? h('span', null, '· 本轮改了 ' + changes.length) : null
+        ),
+        !store.open ? null : h('div', { className: 'skw-box' },
+          h('div', { className: 'skw-box-bar' },
+            h('span', { className: 'skw-topic', title: (data && data.topic) || '' }, (data && data.topic) || '本会话'),
+            h('span', { className: 'skw-grow' }),
+            h('div', { className: 'skw-seg' },
+              h('button', { className: store.view === 'graph' ? 'on' : '', onClick: () => wsPatch({ view: 'graph' }) }, '图'),
+              h('button', { className: store.view === 'list' ? 'on' : '', onClick: () => wsPatch({ view: 'list' }) }, '列')
             ),
-            h('button', {
-              className: 'skd-icon',
-              title: '重新检索',
-              onClick: () => loadWorkspace(drawerStore.sessionId)
-            }, '⟳')
+            h('button', { className: 'skw-icon', title: '重新检索', onClick: () => loadWorkspace(sessionId) }, '⟳')
           ),
           store.error
-            ? h('div', { className: 'skd-empty' }, store.error)
-            : !store.open
-              ? null
-              : !data
-                ? h('div', { className: 'skd-empty' }, '读取中…')
-                : h('div', { className: 'skd-body' },
-                  store.view === 'graph' ? graph() : list()
-                ),
+            ? h('div', { className: 'skw-empty' }, store.error)
+            : !data
+              ? h('div', { className: 'skw-empty' }, '读取中…')
+              : h('div', { className: 'skw-body' }, store.view === 'graph' ? graph() : list()),
           sheet()
         )
       );
@@ -1198,30 +1161,11 @@ window.__ModuleLoader__.load({
           label: '看板'
         }, Panel));
 
-        // 只为拿会话 id，不渲染
-        try {
-          ctx.slots.inject('conversation.composer.dock', () => ctx.slots.register({
-            name: 'conversation.composer.dock',
-            id: 'saibo-kanban-session',
-            order: 90
-          }, SessionAnchor));
-        } catch (error) {
-          console.warn('saibo-kanban: 挂会话锚点失败', error);
-        }
-
-        const rightApi = ctx.get('sidebarRight');
-        if (rightApi && rightApi.mounted) {
-          sessionFallback = () => {
-            try { return rightApi.mounted.getSnapshot() || ''; } catch { return ''; }
-          };
-        }
-
-        ctx.slots.inject('shell.overlay', () => ctx.slots.register({
-          name: 'shell.overlay',
-          id: 'saibo-workspace-drawer',
-          order: 41,
-          label: '工作区'
-        }, WorkspaceDrawer));
+        ctx.slots.inject('conversation.chat.turnTail', () => ctx.slots.register({
+          name: 'conversation.chat.turnTail',
+          id: 'saibo-workspace-tail',
+          order: 30
+        }, TurnWorkspaceTail));
       }
     };
   }
