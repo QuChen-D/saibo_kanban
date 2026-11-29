@@ -694,47 +694,114 @@ window.__ModuleLoader__.load({
       }).join('；');
     }
 
-    const RECALL_CSS = `
-      .skrc-wrap { display:inline-flex; align-items:center; }
-      .skrc-btn { display:inline-flex; align-items:center; gap:4px; border:1px solid var(--dsw-alias-border-l1,#e6e7eb); background:var(--dsw-alias-bg-layer-1,#fff); color:var(--dsw-alias-label-secondary,#6b7280); border-radius:6px; padding:1px 8px; font:inherit; font-size:12px; line-height:20px; cursor:pointer; white-space:nowrap; }
-      .skrc-btn:hover { border-color:var(--dsw-alias-border-l2,#c9ccd3); color:var(--dsw-alias-label-primary,#17181a); }
-      .skrc-btn.on { color:var(--dsw-alias-brand-primary,#2563eb); border-color:var(--dsw-alias-brand-primary,#2563eb); }
-      .skrc-panel { position:fixed; left:50%; bottom:22px; transform:translateX(-50%); width:min(560px,92vw); max-height:64vh; overflow:auto; pointer-events:auto; background:var(--dsw-alias-bg-overlay,#fff); border:1px solid var(--dsw-alias-border-l1,#e6e7eb); border-radius:12px; box-shadow:0 18px 48px rgba(16,24,40,.24); padding:12px 14px; z-index:60; font-size:12px; line-height:1.55; color:var(--dsw-alias-label-primary,#17181a); }
-      .skrc-head { display:flex; align-items:center; gap:8px; margin-bottom:8px; }
-      .skrc-head b { font-size:13px; }
-      .skrc-meta { color:var(--dsw-alias-label-secondary,#6b7280); font-size:11.5px; }
-      .skrc-x { margin-left:auto; border:0; background:transparent; color:var(--dsw-alias-label-secondary,#6b7280); cursor:pointer; font:inherit; font-size:12px; }
-      .skrc-terms { color:var(--dsw-alias-label-secondary,#6b7280); border-bottom:1px dashed var(--dsw-alias-border-l1,#e6e7eb); padding-bottom:6px; margin-bottom:6px; }
-      .skrc-row { padding:6px 0; border-bottom:1px dashed var(--dsw-alias-border-l1,#f0f1f4); }
-      .skrc-row:last-child { border-bottom:0; }
-      .skrc-title { display:flex; align-items:baseline; gap:8px; font-weight:600; }
-      .skrc-score { margin-left:auto; font-weight:500; color:var(--dsw-alias-label-secondary,#6b7280); }
-      .skrc-sub { color:var(--dsw-alias-label-secondary,#6b7280); font-size:11.5px; margin-top:2px; }
-      .skrc-hist { color:var(--dsw-alias-label-secondary,#6b7280); font-size:11.5px; margin-top:1px; }
-      .skrc-body { margin-top:4px; padding:4px 8px; border-radius:6px; background:var(--dsw-alias-bg-layer-2,#f7f8fa); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-size:11.5px; line-height:1.55; color:var(--dsw-alias-label-primary,#17181a); }
-      .skrc-sect { display:flex; align-items:baseline; gap:8px; margin:10px 0 4px; padding-bottom:4px; border-bottom:1px solid var(--dsw-alias-border-l1,#e6e7eb); font-size:11.5px; font-weight:650; color:var(--dsw-alias-label-secondary,#6b7280); }
-      .skrc-sect:first-child { margin-top:0; }
-      .skrc-sect-x { margin-left:auto; font-weight:500; }
-      .skrc-stats { margin-top:8px; color:var(--dsw-alias-label-secondary,#6b7280); font-size:11.5px; }
-      .skrc-empty { color:var(--dsw-alias-label-secondary,#6b7280); }
-      .skrc-err { color:var(--dsw-alias-state-error-primary,#dc2626); }
-      .skrc-change-actions { display:flex; gap:6px; justify-content:flex-end; margin-top:4px; }
-      .skrc-btn-sm { border:1px solid var(--dsw-alias-border-l1,#e6e7eb); background:var(--dsw-alias-bg-layer-1,#fff); color:inherit; border-radius:6px; padding:1px 8px; font:inherit; font-size:11.5px; cursor:pointer; }
-      .skrc-btn-sm:hover { border-color:var(--dsw-alias-border-l2,#c9ccd3); }
-      .skrc-editor { margin-top:6px; display:flex; flex-direction:column; gap:6px; }
-      .skrc-input { border:1px solid var(--dsw-alias-border-l1,#e6e7eb); border-radius:6px; padding:4px 8px; font:inherit; font-size:12px; background:var(--dsw-alias-bg-layer-1,#fff); color:inherit; outline:none; }
-      .skrc-textarea { border:1px solid var(--dsw-alias-border-l1,#e6e7eb); border-radius:6px; padding:4px 8px; font:inherit; font-size:12px; background:var(--dsw-alias-bg-layer-1,#fff); color:inherit; resize:vertical; outline:none; }
-      .skrc-editor-row { display:flex; gap:6px; }
+    const WS_CSS = `
+      .skw-wrap { display:inline-flex; align-items:center; }
+      .skw-btn { display:inline-flex; align-items:center; gap:4px; border:1px solid var(--dsw-alias-border-l1,#e6e7eb); background:var(--dsw-alias-bg-layer-1,#fff); color:var(--dsw-alias-label-secondary,#6b7280); border-radius:6px; padding:1px 8px; font:inherit; font-size:12px; line-height:20px; cursor:pointer; white-space:nowrap; }
+      .skw-btn:hover { border-color:var(--dsw-alias-border-l2,#c9ccd3); color:var(--dsw-alias-label-primary,#17181a); }
+      .skw-btn.on { color:var(--dsw-alias-brand-primary,#2563eb); border-color:var(--dsw-alias-brand-primary,#2563eb); }
+
+      .skw-panel { position:fixed; top:10px; right:10px; bottom:10px; width:min(436px,calc(100vw - 32px)); display:flex; flex-direction:column; background:var(--dsw-alias-bg-layer-1,#fff); border:1px solid var(--dsw-alias-border-l1,#e6e7eb); border-radius:14px; box-shadow:0 18px 44px rgba(16,24,40,.18); overflow:hidden; pointer-events:auto; z-index:55; font-size:13px; color:var(--dsw-alias-label-primary,#17181a); }
+      .skw-panel * { box-sizing:border-box; }
+      .skw-head { flex:none; display:flex; align-items:center; gap:8px; padding:10px 8px 10px 14px; border-bottom:1px solid var(--dsw-alias-border-l1,#e6e7eb); }
+      .skw-head b { font-size:13.5px; font-weight:650; }
+      .skw-meta { color:var(--dsw-alias-label-secondary,#6b7280); font-size:11.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:190px; }
+      .skw-grow { flex:1; }
+      .skw-seg { display:inline-flex; border:1px solid var(--dsw-alias-border-l1,#e6e7eb); border-radius:7px; overflow:hidden; }
+      .skw-seg button { border:0; background:transparent; color:var(--dsw-alias-label-secondary,#6b7280); font:inherit; font-size:11.5px; padding:2px 9px; cursor:pointer; }
+      .skw-seg button + button { border-left:1px solid var(--dsw-alias-border-l1,#e6e7eb); }
+      .skw-seg button.on { background:var(--dsw-alias-brand-primary,#2563eb); color:#fff; }
+      .skw-icon { border:0; background:transparent; color:var(--dsw-alias-label-secondary,#6b7280); cursor:pointer; font:inherit; font-size:13px; line-height:1; width:26px; height:26px; border-radius:6px; display:inline-flex; align-items:center; justify-content:center; }
+      .skw-icon:hover { background:var(--dsw-alias-bg-layer-2,#f3f4f6); color:var(--dsw-alias-label-primary,#17181a); }
+
+      .skw-body { flex:1; min-height:0; position:relative; display:flex; flex-direction:column; }
+      .skw-canvas { flex:1; min-height:380px; position:relative; }
+      .skw-canvas svg { position:absolute; inset:0; width:100%; height:100%; overflow:visible; }
+
+      .skw-self { position:absolute; display:flex; flex-direction:column; justify-content:center; gap:2px; padding:0 12px; background:var(--dsw-alias-bg-layer-1,#fff); border:1px solid var(--dsw-alias-brand-primary,#2563eb); border-radius:12px; box-shadow:0 6px 20px rgba(37,99,235,.16); cursor:default; }
+      .skw-self-top { display:flex; align-items:center; gap:6px; width:100%; }
+      .skw-self-title { font-weight:650; font-size:13px; line-height:1.3; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+      .skw-self-sub { margin-left:21px; font-size:10.5px; color:var(--dsw-alias-label-secondary,#6b7280); }
+
+      .skw-node { position:absolute; display:flex; align-items:flex-start; gap:6px; padding:5px 13px 5px 7px; background:var(--dsw-alias-bg-layer-1,#fff); border:1px solid var(--dsw-alias-border-l2,#d4d8e0); border-radius:9px; box-shadow:0 1px 3px rgba(16,24,40,.05); cursor:pointer; transition:border-color .15s, box-shadow .15s, transform .15s; }
+      .skw-node:hover { border-color:var(--dsw-alias-brand-primary,#2563eb); box-shadow:0 4px 14px rgba(16,24,40,.12); }
+      .skw-node.sel { border-color:var(--dsw-alias-brand-primary,#2563eb); box-shadow:0 0 0 3px rgba(37,99,235,.15), 0 6px 18px rgba(37,99,235,.16); }
+      .skw-node .tx { overflow:hidden; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; line-height:1.28; }
+      .skw-kb { width:15px; height:15px; border-radius:4px; flex:none; display:inline-flex; align-items:center; justify-content:center; font-size:9px; font-weight:700; color:#fff; margin-top:1px; }
+      .skw-dot { position:absolute; top:5px; right:5px; width:6px; height:6px; border-radius:50%; }
+
+      .skw-more { position:absolute; left:50%; bottom:8px; transform:translateX(-50%); font-size:11px; color:var(--dsw-alias-label-secondary,#6b7280); }
+
+      .skw-sheet { flex:none; border-top:1px solid var(--dsw-alias-border-l1,#e6e7eb); background:var(--dsw-alias-bg-layer-1,#fff); padding:11px 14px 12px; box-shadow:0 -8px 22px rgba(16,24,40,.05); max-height:46vh; overflow:auto; }
+      .skw-sheet .k { font-size:10.5px; color:var(--dsw-alias-label-secondary,#6b7280); letter-spacing:.3px; }
+      .skw-sheet h3 { margin:4px 0 6px; font-size:14px; line-height:1.4; }
+      .skw-pills { display:flex; gap:6px; flex-wrap:wrap; margin-bottom:8px; }
+      .skw-pill { display:inline-flex; align-items:center; gap:5px; padding:1px 7px; border-radius:999px; background:var(--dsw-alias-bg-layer-2,#f2f4f8); color:var(--dsw-alias-label-secondary,#6b7280); font-size:11px; }
+      .skw-pill .d { width:6px; height:6px; border-radius:50%; }
+      .skw-sheet p { margin:0 0 10px; font-size:12.5px; line-height:1.6; color:var(--dsw-alias-label-primary,#17181a); }
+      .skw-acts { display:flex; gap:7px; }
+      .skw-b { border:1px solid var(--dsw-alias-border-l1,#e6e7eb); background:var(--dsw-alias-bg-layer-1,#fff); color:inherit; border-radius:7px; padding:4px 11px; font:inherit; font-size:12px; cursor:pointer; }
+      .skw-b:hover { border-color:var(--dsw-alias-border-l2,#c9ccd3); }
+      .skw-b.primary { background:var(--dsw-alias-brand-primary,#2563eb); border-color:var(--dsw-alias-brand-primary,#2563eb); color:#fff; }
+      .skw-b.danger { color:var(--dsw-alias-state-error-primary,#dc2626); }
+      .skw-edit { display:flex; flex-direction:column; gap:6px; }
+      .skw-edit input, .skw-edit select, .skw-edit textarea { border:1px solid var(--dsw-alias-border-l1,#e6e7eb); border-radius:7px; padding:5px 8px; background:var(--dsw-alias-bg-layer-1,#fff); color:inherit; font:inherit; font-size:12.5px; outline:none; width:100%; }
+      .skw-edit textarea { min-height:74px; resize:vertical; }
+
+      .skw-list { flex:1; overflow:auto; padding:8px 12px 14px; }
+      .skw-sect { display:flex; align-items:baseline; gap:8px; margin:10px 0 5px; padding-bottom:4px; border-bottom:1px solid var(--dsw-alias-border-l1,#e6e7eb); font-size:11.5px; font-weight:650; color:var(--dsw-alias-label-secondary,#6b7280); }
+      .skw-sect:first-child { margin-top:0; }
+      .skw-sect-x { margin-left:auto; font-weight:500; }
+      .skw-row { padding:6px 8px; border-radius:8px; cursor:pointer; }
+      .skw-row:hover { background:var(--dsw-alias-bg-layer-2,#f5f7fb); }
+      .skw-row.sel { background:rgba(37,99,235,.07); }
+      .skw-row-t { display:flex; align-items:baseline; gap:7px; font-weight:600; font-size:12.5px; }
+      .skw-row-s { color:var(--dsw-alias-label-secondary,#6b7280); font-size:11px; margin-top:2px; }
+      .skw-empty { padding:26px 16px; text-align:center; color:var(--dsw-alias-label-secondary,#6b7280); font-size:12.5px; line-height:1.6; }
+      .skw-terms { color:var(--dsw-alias-label-secondary,#6b7280); font-size:11px; border-bottom:1px dashed var(--dsw-alias-border-l1,#e6e7eb); padding-bottom:6px; margin-bottom:4px; }
+
+      .skw-foot { flex:none; display:flex; align-items:center; gap:8px; padding:8px 12px; border-top:1px solid var(--dsw-alias-border-l1,#e6e7eb); background:var(--dsw-alias-bg-layer-1,#fff); font-size:11.5px; color:var(--dsw-alias-label-secondary,#6b7280); }
+
+      .skw-rail { position:fixed; top:50%; right:10px; transform:translateY(-50%); width:36px; padding:12px 0; display:flex; flex-direction:column; align-items:center; gap:9px; background:var(--dsw-alias-bg-layer-1,#fff); border:1px solid var(--dsw-alias-border-l1,#e6e7eb); border-radius:12px; box-shadow:0 10px 26px rgba(16,24,40,.14); cursor:pointer; pointer-events:auto; z-index:55; }
+      .skw-rail:hover { border-color:var(--dsw-alias-brand-primary,#2563eb); }
+      .skw-rail-badge { min-width:18px; height:18px; padding:0 5px; border-radius:9px; background:var(--dsw-alias-brand-primary,#2563eb); color:#fff; font-size:10.5px; font-weight:700; display:flex; align-items:center; justify-content:center; }
+      .skw-rail-v { writing-mode:vertical-rl; letter-spacing:2px; font-size:11.5px; color:var(--dsw-alias-label-secondary,#6b7280); }
     `;
 
-    /** 弹窗状态在所有 kanban 入口之间共享：按钮负责打开，根级浮层负责渲染。 */
+    /** 图上的六个坑位：按权重依次坐进去，角度避开中心卡的左右两侧，免得卡片压到中心。 */
+    const SLOTS = [
+      { deg: 150, r: 145 },
+      { deg: 30, r: 145 },
+      { deg: 90, r: 152 },
+      { deg: 270, r: 152 },
+      { deg: 205, r: 160 },
+      { deg: 335, r: 160 }
+    ];
+    const DESIGN_W = 408;
+    const DESIGN_H = 440;
+    const MAX_NODES = 6;
+
+    const KIND_CHAR = { task: '任', decision: '决', pitfall: '坑', design: '设' };
+    const KIND_COLOR = { task: '#94a3b8', decision: '#7c3aed', pitfall: '#f97316', design: '#0ea5e9' };
+    const STATUS_COLOR = {
+      backlog: '#9aa1ad', todo: '#9aa1ad', in_progress: '#2563eb',
+      in_review: '#7c3aed', done: '#16a34a', blocked: '#dc2626'
+    };
+    const nodeSize = index => ({
+      w: Math.round(132 - index * 7.2),
+      h: Math.round(52 - index * 2.8)
+    });
+    const nodeFont = index => (index < 3 ? 11.5 : index < 5 ? 10.5 : 10);
+
+    /** 工作区状态在所有 kanban 入口之间共享：按钮负责打开，根级浮层负责渲染。 */
     const overlayStore = {
       open: false,
-      status: 'idle',
+      collapsed: false,
+      loading: false,
+      error: '',
       data: null,
-      changes: [],
       sessionId: '',
-      messageId: ''
+      messageId: '',
+      view: 'graph'
     };
     const overlayListeners = new Set();
 
@@ -753,112 +820,134 @@ window.__ModuleLoader__.load({
       return overlayStore;
     }
 
-    const statusText = id => (STATUSES.find(s => s.id === id) || { label: id }).label;
-
-    /** 助手消息旁的动作：打开共享的看板弹窗。 */
-    function RecallAction(props) {
+    /** 助手消息旁的动作：打开工作区。 */
+    function WorkspaceAction(props) {
       const store = useOverlayStore();
       const sessionId = props && props.sessionId ? props.sessionId : '';
       const messageId = props && props.messageId ? props.messageId : '';
-      const mine = store.sessionId === sessionId && store.messageId === messageId;
+      const mine = store.sessionId === sessionId;
 
       const load = useCallback(() => {
-        if (overlayStore.status === 'busy') return;
-        overlayPatch({ status: 'busy', sessionId, messageId });
-        Promise.all([
-          api('recall', { sessionId, messageId }),
-          api('turn.changes', { sessionId, messageId }).catch(() => ({ changes: [] }))
-        ]).then(([recallResult, changeResult]) => {
-          overlayPatch({
-            status: 'ready',
-            data: recallResult,
-            changes: changeResult && Array.isArray(changeResult.changes) ? changeResult.changes : [],
-            open: true
-          });
-        }).catch(error => {
-          overlayPatch({
-            status: 'err',
-            data: { error: error && error.message ? error.message : '检索失败' },
-            changes: [],
-            open: true
-          });
+        if (overlayStore.loading) return;
+        overlayPatch({
+          open: true,
+          collapsed: false,
+          loading: true,
+          error: '',
+          sessionId,
+          messageId,
+          data: overlayStore.sessionId === sessionId ? overlayStore.data : null
         });
+        api('workspace', { sessionId, messageId })
+          .then(result => overlayPatch({ loading: false, data: result, error: '' }))
+          .catch(error => overlayPatch({
+            loading: false,
+            error: error && error.message ? error.message : '检索失败'
+          }));
       }, [sessionId, messageId]);
 
       const toggle = useCallback(event => {
         if (event && event.stopPropagation) event.stopPropagation();
-        if (!mine || overlayStore.status === 'idle' || overlayStore.status === 'err') { load(); return; }
-        overlayPatch({ open: !overlayStore.open });
+        if (!mine || !overlayStore.data) { load(); return; }
+        if (overlayStore.open && !overlayStore.collapsed) { overlayPatch({ open: false }); return; }
+        overlayPatch({ open: true, collapsed: false });
       }, [mine, load]);
 
-      const views = (mine && store.data && store.data.views) || [];
-      const hits = views.filter(view => view.reason !== '低分' && view.reason !== '泛词').length;
-      const label = mine && store.status === 'busy' ? '…'
-        : mine && store.status === 'ready' ? ('kanban ' + hits + '/' + views.length)
-          : 'kanban';
+      const count = mine && store.data && Array.isArray(store.data.nodes) ? store.data.nodes.length : 0;
+      const label = store.loading && mine ? '工作区 …' : (count ? '工作区 ' + count : '工作区');
 
-      return h('span', { className: 'skrc-wrap' },
-        h('style', null, RECALL_CSS),
+      return h('span', { className: 'skw-wrap' },
+        h('style', null, WS_CSS),
         h('button', {
           type: 'button',
-          className: 'skrc-btn' + (mine && store.status === 'ready' && store.open ? ' on' : ''),
-          title: '看板',
+          className: 'skw-btn' + (mine && store.open && !store.collapsed ? ' on' : ''),
+          title: '看板工作区：这个会话相关的卡片',
           onClick: toggle
         }, label)
       );
     }
 
-    /** 根级浮层里的弹窗：不进聊天的滚动容器，所以不会被裁剪或跟着布局抖。 */
-    function RecallOverlay() {
+    /** 根级浮层：工作区面板。右边缘贴边，收起成竖条。 */
+    function WorkspaceOverlay() {
       const store = useOverlayStore();
+      const [selected, setSelected] = useState(null);
       const [editing, setEditing] = useState(null);
       const [saving, setSaving] = useState(false);
+      const [size, setSize] = useState({ w: DESIGN_W, h: DESIGN_H });
+      const canvasRef = useRef(null);
       const data = store.data;
-      const changes = store.changes;
+      const view = store.view;
+      const nodes = (data && Array.isArray(data.nodes)) ? data.nodes : [];
+      const changes = (data && Array.isArray(data.changes)) ? data.changes : [];
 
       useEffect(() => {
-        if (!store.open) setEditing(null);
+        if (!store.open) { setSelected(null); setEditing(null); }
       }, [store.open]);
 
       useEffect(() => {
         if (!store.open) return undefined;
-        const onKey = event => { if (event.key === 'Escape') overlayPatch({ open: false }); };
+        const onKey = event => {
+          if (event.key !== 'Escape') return;
+          if (editing) { setEditing(null); return; }
+          if (selected) { setSelected(null); return; }
+          overlayPatch({ open: false });
+        };
         window.addEventListener('keydown', onKey);
         return () => window.removeEventListener('keydown', onKey);
-      }, [store.open]);
+      }, [store.open, selected, editing]);
 
-      const dropChange = useCallback(id => {
-        overlayPatch({ changes: overlayStore.changes.filter(change => change.id !== id) });
+      useEffect(() => {
+        if (!store.open || store.collapsed || view !== 'graph') return undefined;
+        const el = canvasRef.current;
+        if (!el) return undefined;
+        const measure = () => {
+          const rect = el.getBoundingClientRect();
+          if (rect.width < 2 || rect.height < 2) return;
+          setSize(prev => (Math.abs(prev.w - rect.width) < 2 && Math.abs(prev.h - rect.height) < 2)
+            ? prev
+            : { w: Math.round(rect.width), h: Math.round(rect.height) });
+        };
+        measure();
+        if (typeof ResizeObserver === 'undefined') return undefined;
+        const observer = new ResizeObserver(measure);
+        observer.observe(el);
+        return () => observer.disconnect();
+      }, [store.open, store.collapsed, view, data]);
+
+      const patchNode = useCallback((id, patch) => {
+        const base = overlayStore.data;
+        if (!base) return;
+        overlayPatch({
+          data: {
+            ...base,
+            nodes: (base.nodes || []).map(node => node.id === id ? { ...node, ...patch } : node),
+            changes: (base.changes || []).map(change => change.id === id ? { ...change, ...patch } : change)
+          }
+        });
       }, []);
 
-      const revertChange = useCallback((event, change) => {
-        if (event && event.stopPropagation) event.stopPropagation();
-        if (!change || !change.previousRev) return;
-        api('rollback', { id: change.id, rev: change.previousRev })
-          .then(() => dropChange(change.id))
-          .catch(() => {});
-      }, [dropChange]);
+      const dropNode = useCallback(id => {
+        const base = overlayStore.data;
+        if (!base) return;
+        overlayPatch({
+          data: {
+            ...base,
+            nodes: (base.nodes || []).filter(node => node.id !== id),
+            changes: (base.changes || []).filter(change => change.id !== id)
+          }
+        });
+        setSelected(null);
+      }, []);
 
-      const removeChange = useCallback((event, change) => {
-        if (event && event.stopPropagation) event.stopPropagation();
-        if (!change) return;
-        api('delete', { id: change.id })
-          .then(() => dropChange(change.id))
-          .catch(() => {});
-      }, [dropChange]);
-
-      const startEdit = useCallback((event, item) => {
-        if (event && event.stopPropagation) event.stopPropagation();
-        if (!item || !item.id) return;
-        api('get', { id: item.id })
-          .then(result => setEditing({
-            id: item.id,
-            rev: result.item.rev,
-            title: result.item.title,
-            status: result.item.status,
-            body: result.item.body || ''
-          }))
-          .catch(() => {});
+      const startEdit = useCallback(node => {
+        if (!node || !node.id) return;
+        setEditing({
+          id: node.id,
+          rev: node.rev,
+          title: node.title,
+          status: node.status,
+          body: node.body || ''
+        });
       }, []);
 
       const saveEdit = useCallback(() => {
@@ -870,118 +959,237 @@ window.__ModuleLoader__.load({
           patch: { title: editing.title, status: editing.status, body: editing.body }
         }).then(result => {
           const item = result.item;
-          const base = overlayStore.data;
-          overlayPatch({
-            data: base && Array.isArray(base.views)
-              ? {
-                ...base,
-                views: base.views.map(view => view.id === item.id
-                  ? { ...view, title: item.title, status: item.status, statusLabel: statusText(item.status), rev: item.rev }
-                  : view)
-              }
-              : base,
-            changes: overlayStore.changes.map(change => change.id === item.id
-              ? { ...change, title: item.title, status: item.status, statusLabel: statusText(item.status), rev: item.rev, note: '人在弹窗里编辑' }
-              : change)
+          patchNode(item.id, {
+            title: item.title,
+            status: item.status,
+            statusLabel: statusLabel(item.status),
+            rev: item.rev,
+            body: item.body,
+            changed: true
           });
           setEditing(null);
         }).catch(() => {}).finally(() => setSaving(false));
-      }, [editing, saving]);
+      }, [editing, saving, patchNode]);
 
-      if (!store.open || !data) return null;
+      const rollback = useCallback(node => {
+        if (!node || !node.previousRev) return;
+        api('rollback', { id: node.id, rev: node.previousRev }).then(result => {
+          const item = result.item;
+          patchNode(item.id, {
+            title: item.title,
+            status: item.status,
+            statusLabel: statusLabel(item.status),
+            rev: item.rev,
+            body: item.body
+          });
+        }).catch(() => {});
+      }, [patchNode]);
 
-      const views = data.views || [];
-      const stats = data.stats || null;
+      const removeNode = useCallback(node => {
+        if (!node || !node.id) return;
+        api('delete', { id: node.id }).then(() => dropNode(node.id)).catch(() => {});
+      }, [dropNode]);
 
-      const editor = () => h('div', { className: 'skrc-editor' },
-        h('input', {
-          className: 'skrc-input',
-          value: editing.title,
-          onChange: e => setEditing({ ...editing, title: e.target.value })
-        }),
-        h('div', { className: 'skrc-editor-row' },
-          h('select', {
-            className: 'skrc-input',
-            value: editing.status,
-            onChange: e => setEditing({ ...editing, status: e.target.value })
-          }, STATUSES.map(s => h('option', { key: s.id, value: s.id }, s.label)))
+      if (!store.open) return null;
+
+      if (store.collapsed) {
+        return h('div', { style: { pointerEvents: 'none' } },
+          h('style', null, WS_CSS),
+          h('div', {
+            className: 'skw-rail',
+            title: '展开工作区',
+            onClick: () => overlayPatch({ collapsed: false })
+          },
+            nodes.length ? h('div', { className: 'skw-rail-badge' }, String(nodes.length)) : null,
+            h('div', { className: 'skw-rail-v' }, '工作区')
+          )
+        );
+      }
+
+      const focus = nodes.find(node => node.id === selected) || null;
+      const shown = nodes.slice(0, MAX_NODES);
+      const restCount = nodes.length - shown.length;
+
+      const scale = Math.max(0.62, Math.min(1.05, Math.min(size.w / DESIGN_W, size.h / DESIGN_H)));
+      const cx = size.w / 2;
+      const cy = size.h / 2;
+      const selfW = Math.min(190, Math.max(150, size.w * 0.46));
+      const selfH = 62;
+
+      const placed = shown.map((node, index) => {
+        const slot = SLOTS[Math.min(index, SLOTS.length - 1)];
+        const rad = (slot.deg * Math.PI) / 180;
+        const dim = nodeSize(index);
+        return {
+          node,
+          index,
+          w: dim.w,
+          h: dim.h,
+          x: cx + slot.r * scale * Math.cos(rad),
+          y: cy - slot.r * scale * Math.sin(rad)
+        };
+      });
+
+      const graph = () => h('div', { className: 'skw-canvas', ref: canvasRef },
+        h('svg', null, placed.map(box => h('line', {
+          key: 'l' + box.node.id,
+          x1: cx,
+          y1: cy,
+          x2: box.x,
+          y2: box.y,
+          stroke: box.node.changed ? '#2563eb' : '#cbd3e0',
+          strokeWidth: (0.8 + box.node.w * 1.4).toFixed(2),
+          strokeOpacity: (0.3 + box.node.w * 0.6).toFixed(2),
+          strokeDasharray: box.node.changed ? '' : ''
+        }))),
+        h('div', {
+          className: 'skw-self',
+          style: { left: cx - selfW / 2, top: cy - selfH / 2, width: selfW, height: selfH }
+        },
+          h('div', { className: 'skw-self-top' },
+            h('span', { className: 'skw-kb', style: { background: '#2563eb' } }, '话'),
+            h('span', { className: 'skw-self-title', title: data.topic || '' }, data.topic || '本会话')
+          ),
+          h('div', { className: 'skw-self-sub' }, nodes.length + ' 条相关 · 本会话')
         ),
-        h('textarea', {
-          className: 'skrc-textarea',
-          rows: 3,
-          value: editing.body,
-          onChange: e => setEditing({ ...editing, body: e.target.value })
-        }),
-        h('div', { className: 'skrc-change-actions' },
-          h('button', { className: 'skrc-btn-sm', disabled: saving, onClick: saveEdit }, saving ? '保存中…' : '保存'),
-          h('button', { className: 'skrc-btn-sm', onClick: () => setEditing(null) }, '取消')
+        placed.map(box => h('div', {
+          key: box.node.id,
+          className: 'skw-node' + (selected === box.node.id ? ' sel' : ''),
+          style: {
+            left: box.x - box.w / 2,
+            top: box.y - box.h / 2,
+            width: box.w,
+            height: box.h,
+            borderRadius: box.index < 3 ? 10 : 8
+          },
+          title: box.node.title,
+          onClick: () => setSelected(box.node.id === selected ? null : box.node.id)
+        },
+          h('span', {
+            className: 'skw-kb',
+            style: { background: KIND_COLOR[box.node.kind] || '#94a3b8' }
+          }, KIND_CHAR[box.node.kind] || '卡'),
+          h('span', { className: 'tx', style: { fontSize: nodeFont(box.index) } }, box.node.title),
+          h('span', { className: 'skw-dot', style: { background: STATUS_COLOR[box.node.status] || '#9aa1ad' } })
+        )),
+        restCount > 0
+          ? h('div', { className: 'skw-more' }, '＋ ' + restCount + ' 条在列表里')
+          : null
+      );
+
+      const row = node => h('div', {
+        key: node.id,
+        className: 'skw-row' + (selected === node.id ? ' sel' : ''),
+        onClick: () => setSelected(node.id === selected ? null : node.id)
+      },
+        h('div', { className: 'skw-row-t' },
+          h('span', null, (KIND_CHAR[node.kind] || '卡')),
+          h('span', { style: { flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, node.title)
+        ),
+        h('div', { className: 'skw-row-s' },
+          node.statusLabel + ' · ' + (node.scope || '未定范围')
+          + (node.changed ? ' · 本轮改动' : '')
+          + (node.reason && !node.changed ? ' · ' + node.reason : '')
         )
       );
 
-      const section = (text, extra) => h('div', { className: 'skrc-sect' },
-        h('span', null, text),
-        extra ? h('span', { className: 'skrc-sect-x' }, extra) : null
+      const list = () => h('div', { className: 'skw-list' },
+        h('div', { className: 'skw-sect' }, h('span', null, '本轮改动'), h('span', { className: 'skw-sect-x' }, changes.length ? changes.length + ' 条' : '无')),
+        changes.length === 0
+          ? h('div', { className: 'skw-empty' }, '本轮没改看板。')
+          : changes.map(row),
+        h('div', { className: 'skw-sect' }, h('span', null, '相关条目'), h('span', { className: 'skw-sect-x' }, nodes.length ? nodes.length + ' 条' : null)),
+        h('div', { className: 'skw-terms' },
+          '话题：' + ((data.terms && data.terms.length) ? data.terms.join(' · ') : '（没有命中词）')),
+        nodes.length === 0
+          ? h('div', { className: 'skw-empty' }, '看板上还没有和这段对话相关的条目。\n让我把结论记一条，下次这里就有东西。')
+          : nodes.map(row)
       );
 
-      const changeRow = (change, index) => h('div', { key: change.id || ('c' + index), className: 'skrc-row' },
-        h('div', { className: 'skrc-title' }, change.title),
-        h('div', { className: 'skrc-sub' },
-          (change.created
-            ? '新建 · ' + change.statusLabel
-            : (change.from && change.from.status !== change.status
-              ? statusText(change.from.status) + ' → ' + change.statusLabel
-              : '内容更新 · ' + change.statusLabel))
-          + (change.note ? ' · ' + change.note : '')),
-        change.body ? h('div', { className: 'skrc-body', title: change.body }, displayContent(change.body)) : null,
-        editing && editing.id === change.id ? editor() : h('div', { className: 'skrc-change-actions' },
-          h('button', { className: 'skrc-btn-sm', onClick: event => startEdit(event, change) }, '编辑'),
-          change.created
-            ? h('button', { className: 'skrc-btn-sm', onClick: event => removeChange(event, change) }, '删除')
-            : h('button', { className: 'skrc-btn-sm', onClick: event => revertChange(event, change) }, '回滚'),
-          h('button', {
-            className: 'skrc-btn-sm',
-            onClick: event => { if (event && event.stopPropagation) event.stopPropagation(); dropChange(change.id); }
-          }, '确认')
-        )
-      );
-
-      const viewRow = (view, index) => h('div', { key: view.id, className: 'skrc-row' },
-        h('div', { className: 'skrc-title' },
-          h('span', null, (index + 1) + '. ' + view.title),
-          h('span', { className: 'skrc-score' }, view.score.toFixed(2))
-        ),
-        h('div', { className: 'skrc-sub' },
-          view.statusLabel + ' · ' + (view.scope || '未定范围') + ' · ' + view.reason
-          + (view.matched.length
-            ? ' · 命中 ' + view.matched.map(entry => entry.term + (entry.field === 'title' ? '(标题)' : entry.field === 'body' ? '(正文)' : '(原文)')).join(' ')
-            : '')),
-        view.body ? h('div', { className: 'skrc-body', title: view.body }, displayContent(view.body)) : null,
-        h('div', { className: 'skrc-hist' }, view.historyLine)
-      );
+      const sheet = () => {
+        if (!focus) return null;
+        if (editing && editing.id === focus.id) {
+          return h('div', { className: 'skw-sheet' },
+            h('div', { className: 'k' }, '编辑 · ' + editing.id),
+            h('div', { className: 'skw-edit' },
+              h('input', {
+                value: editing.title,
+                placeholder: '标题',
+                onChange: e => setEditing({ ...editing, title: e.target.value })
+              }),
+              h('select', {
+                value: editing.status,
+                onChange: e => setEditing({ ...editing, status: e.target.value })
+              }, STATUSES.map(s => h('option', { key: s.id, value: s.id }, s.label))),
+              h('textarea', {
+                value: editing.body,
+                placeholder: '正文：第一行是结论',
+                onChange: e => setEditing({ ...editing, body: e.target.value })
+              }),
+              h('div', { className: 'skw-acts' },
+                h('button', { className: 'skw-b primary', disabled: saving, onClick: saveEdit }, saving ? '保存中…' : '保存'),
+                h('button', { className: 'skw-b', onClick: () => setEditing(null) }, '取消')
+              )
+            )
+          );
+        }
+        return h('div', { className: 'skw-sheet' },
+          h('div', { className: 'k' }, '卡片 · ' + focus.id),
+          h('h3', null, focus.title),
+          h('div', { className: 'skw-pills' },
+            h('span', { className: 'skw-pill' },
+              h('span', { className: 'd', style: { background: STATUS_COLOR[focus.status] || '#9aa1ad' } }),
+              focus.statusLabel
+            ),
+            h('span', { className: 'skw-pill' }, kindLabel(focus.kind)),
+            h('span', { className: 'skw-pill' }, focus.scope || '未定范围'),
+            h('span', { className: 'skw-pill' }, 'r' + focus.rev),
+            focus.changed ? h('span', { className: 'skw-pill' }, '本轮改动') : null
+          ),
+          h('p', null, focus.body ? displayContent(focus.body) : '（没有正文）'),
+          focus.historyLine ? h('p', { style: { fontSize: 11.5, opacity: .8 } }, focus.historyLine) : null,
+          h('div', { className: 'skw-acts' },
+            h('button', { className: 'skw-b primary', onClick: () => startEdit(focus) }, '编辑'),
+            focus.changed && focus.previousRev
+              ? h('button', { className: 'skw-b', onClick: () => rollback(focus) }, '回滚')
+              : null,
+            focus.changed && focus.created
+              ? h('button', { className: 'skw-b danger', onClick: () => removeNode(focus) }, '删除')
+              : null,
+            h('span', { style: { flex: 1 } }),
+            h('button', { className: 'skw-b', onClick: () => setSelected(null) }, '收起')
+          )
+        );
+      };
 
       return h('div', { style: { pointerEvents: 'none' } },
-        h('style', null, RECALL_CSS),
-        h('div', { className: 'skrc-panel', onClick: event => event.stopPropagation() },
-          h('div', { className: 'skrc-head' },
-            h('b', null, '看板'),
-            h('span', { className: 'skrc-meta' }, '只展示 · 不进模型'),
-            h('button', { className: 'skrc-x', onClick: () => overlayPatch({ open: false }) }, '关闭')
+        h('style', null, WS_CSS),
+        h('div', { className: 'skw-panel' },
+          h('div', { className: 'skw-head' },
+            h('b', null, '工作区'),
+            h('span', { className: 'skw-meta', title: (data && data.topic) || '' }, store.error ? '出错了' : (nodes.length + ' 条相关')),
+            h('span', { className: 'skw-grow' }),
+            h('div', { className: 'skw-seg' },
+              h('button', { className: view === 'graph' ? 'on' : '', onClick: () => overlayPatch({ view: 'graph' }) }, '图'),
+              h('button', { className: view === 'list' ? 'on' : '', onClick: () => overlayPatch({ view: 'list' }) }, '列')
+            ),
+            h('button', { className: 'skw-icon', title: '收起', onClick: () => overlayPatch({ collapsed: true }) }, '—'),
+            h('button', { className: 'skw-icon', title: '关闭', onClick: () => overlayPatch({ open: false }) }, '×')
           ),
-          data.error ? h('div', { className: 'skrc-err' }, data.error) : h('div', null,
-            section('本轮改动', changes.length ? changes.length + ' 条' : '无'),
-            changes.length > 0
-              ? changes.map(changeRow)
-              : h('div', { className: 'skrc-empty' }, '本轮 AI 没有改看板。让我记一条、改某条状态或正文，这里就会出现改动，可以编辑、回滚、删除。'),
-            section('相关条目', views.length ? views.length + ' 条' : null),
-            h('div', { className: 'skrc-terms' },
-              '命中关键词：' + ((data.query && data.query.terms && data.query.terms.length)
-                ? data.query.terms.join(' · ')
-                : '（没有命中词）')),
-            views.length === 0
-              ? h('div', { className: 'skrc-empty' }, '没有相关条目')
-              : h('div', null, views.map(viewRow)),
-            h('div', { className: 'skrc-stats' },
-              '每次打开记一行到 recall.jsonl · 今天 ' + (stats ? stats.count : 0) + ' 次')
+          store.loading && !data
+            ? h('div', { className: 'skw-empty' }, '检索中…')
+            : store.error
+              ? h('div', { className: 'skw-empty' }, store.error)
+              : !data
+                ? h('div', { className: 'skw-empty' }, '没有数据')
+                : h('div', { className: 'skw-body' },
+                  view === 'graph' ? graph() : list()
+                ),
+          sheet(),
+          h('div', { className: 'skw-foot' },
+            h('span', null, '本轮改动 ' + changes.length + ' · 相关 ' + nodes.length),
+            h('span', { className: 'skw-grow' }),
+            h('span', null, '只展示 · 不进模型')
           )
         )
       );
@@ -999,17 +1207,17 @@ window.__ModuleLoader__.load({
 
         ctx.slots.inject('conversation.chat.assistant-actions', () => ctx.slots.register({
           name: 'conversation.chat.assistant-actions',
-          id: 'saibo-recall',
+          id: 'saibo-workspace',
           order: 21,
-          label: 'kanban'
-        }, RecallAction));
+          label: '工作区'
+        }, WorkspaceAction));
 
         ctx.slots.inject('shell.overlay', () => ctx.slots.register({
           name: 'shell.overlay',
-          id: 'saibo-recall-overlay',
+          id: 'saibo-workspace-overlay',
           order: 40,
-          label: 'kanban'
-        }, RecallOverlay));
+          label: '工作区'
+        }, WorkspaceOverlay));
       }
     };
   }

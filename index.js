@@ -149,6 +149,9 @@ function dispatch(ctx, store, settings, turnState, method, args) {
     case 'recall': {
       return recallTurn(ctx, store, args, settings);
     }
+    case 'workspace': {
+      return workspaceView(ctx, store, turnState, args, settings);
+    }
     case 'recall.stats': {
       return recallStats(store.dataDir, Number.isFinite(args.days) ? args.days : 1);
     }
@@ -268,8 +271,101 @@ function recallTurn(ctx, store, args, settings) {
   };
 }
 
-/** 记录每轮起点、最后一条助手消息，轮末算改动。 */
-function trackTurn(store, turnState, session, event) {
+/**
+ * 工作区：这个会话最近在聊什么 × 看板上有什么。
+ * 查询用最近几条用户消息拼（不是只取最后一句），节点比单轮召回更稳，
+ * 换一轮对话图不会整体重排。本轮改动直接算满权，排在最里圈。
+ */
+export function workspaceView(ctx, store, turnState, args, settings) {
+  const sessionId = typeof args.sessionId === 'string' ? args.sessionId : '';
+  const messages = sessionMessages(ctx, sessionId);
+
+  const users = [];
+  for (let i = messages.length - 1; i >= 0 && users.length < 4; i -= 1) {
+    const message = messages[i];
+    if (!message || message.role !== 'user') continue;
+    const text = messageText(message);
+    if (text) users.push(text);
+  }
+  if (users.length === 0) {
+    return { sessionId, topic: '', nodes: [], changes: [], terms: [], stats: recallStats(store.dataDir, 1) };
+  }
+
+  const topic = users[0].replace(/\s+/g, ' ').trim().slice(0, 42);
+  const WEIGHTS = [1, 0.85, 0.7, 0.55];
+  const parts = users.map((text, i) => ({ text, weight: WEIGHTS[i] || 0.5 }));
+
+  const threshold = Number.isFinite(settings.recallThreshold) ? settings.recallThreshold : 3;
+  const limit = Number.isFinite(settings.workspaceLimit) ? settings.workspaceLimit : 12;
+  const ranked = searchIndex(recallIndexFor(store), store.items, parts, { limit, threshold });
+  const views = ranked.map(hit => hitView(hit, store));
+  let maxScore = 0;
+  for (const view of views) if (view.score > maxScore) maxScore = view.score;
+
+  const state = turnState.get(sessionId);
+  const messageId = typeof args.messageId === 'string' ? args.messageId : '';
+  const changes = state && Array.isArray(state.changes)
+    && (!messageId || !state.lastAssistantId || messageId === state.lastAssistantId)
+    ? state.changes : [];
+
+  const byId = new Map();
+  for (const view of views) {
+    const ratio = maxScore > 0 ? view.score / maxScore : 0;
+    byId.set(view.id, { ...view, w: Number((0.35 + 0.65 * ratio).toFixed(2)), changed: false });
+  }
+  for (const change of changes) {
+    const prev = byId.get(change.id);
+    byId.set(change.id, {
+      id: change.id,
+      title: change.title,
+      status: change.status,
+      statusLabel: change.statusLabel,
+      kind: change.kind,
+      scope: change.scope || '',
+      rev: change.rev,
+      body: change.body || (prev ? prev.body : ''),
+      score: prev ? prev.score : 0,
+      coverage: prev ? prev.coverage : 0,
+      reason: prev ? prev.reason : '本轮改动',
+      matched: prev ? prev.matched : [],
+      historyLine: prev ? prev.historyLine : '',
+      previousRev: change.previousRev,
+      created: !!change.created,
+      w: 1,
+      changed: true
+    });
+  }
+
+  const nodes = [...byId.values()].sort((a, b) => b.w - a.w);
+  const terms = displayTerms(ranked, 6);
+
+  appendRecall(store.dataDir, {
+    v: 1,
+    recallId: `ws-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
+    time: new Date().toISOString(),
+    sessionId,
+    messageId,
+    terms,
+    hitRows: nodes.filter(node => !node.changed).length,
+    candidateRows: nodes.length,
+    injectText: '',
+    injectTokens: 0,
+    injected: false,
+    actualTokens: 0
+  });
+
+  return {
+    sessionId,
+    topic,
+    nodes,
+    changes,
+    terms,
+    threshold,
+    stats: recallStats(store.dataDir, 1)
+  };
+}
+
+/** 记录每轮起点、最后一条助手消息，轮末算改动。 */function trackTurn(store, turnState, session, event) {
   if (!session || !event) return;
   const sessionId = session.id;
   if (event.type === 'user/message') {
