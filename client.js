@@ -91,7 +91,8 @@ window.__ModuleLoader__.load({
       .sk-group-toggle:hover { background:var(--dsw-alias-bg-base,#fff); color:var(--dsw-alias-label-primary,#17181a); }
       .sk-group-name { font-weight:650; color:var(--dsw-alias-label-primary,#17181a); }
       .sk-group-stats { color:var(--dsw-alias-label-secondary,#6b7280); font-weight:500; font-size:11.5px; }
-      .sk-group-n { margin-left:auto; font-weight:500; }
+      .sk-group-mid { flex:1; }
+      .sk-group-n { font-weight:500; }
       .sk-body-text { white-space:pre-wrap; max-height:240px; overflow:auto; background:var(--dsw-alias-bg-layer-2,#f7f8fa); border:1px dashed var(--dsw-alias-border-l1,#e6e7eb); border-radius:7px; padding:7px 10px; font-size:12.5px; line-height:1.55; cursor:pointer; }
       .sk-card-body { margin-top:4px; font-size:12px; color:var(--dsw-alias-label-secondary,#6b7280); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; line-height:1.5; }
       .sk-name:hover { background:var(--dsw-alias-bg-layer-2,#f3f4f6); }
@@ -436,6 +437,7 @@ window.__ModuleLoader__.load({
                 onClick: e => { e.stopPropagation(); toggleGroup(row.group.key); }
               }, expanded.has(row.group.key) ? '▾' : '▸'),
               h('span', { className: 'sk-group-name' }, row.group.key || '未分组'),
+              h('span', { className: 'sk-group-mid' }),
               h('span', { className: 'sk-group-stats' }, statusStats(row.group.items)),
               h('span', { className: 'sk-group-n' }, row.group.items.length + ' 条'))
               : h('div', { key: row.item.id, className: 'sk-row' },
