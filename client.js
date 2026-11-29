@@ -695,59 +695,53 @@ window.__ModuleLoader__.load({
     }
 
     const WS_CSS = `
-      .skw-wrap { display:inline-flex; align-items:center; }
-      .skw-btn { display:inline-flex; align-items:center; gap:4px; border:1px solid var(--dsw-alias-border-l1,#e6e7eb); background:var(--dsw-alias-bg-layer-1,#fff); color:var(--dsw-alias-label-secondary,#6b7280); border-radius:6px; padding:1px 8px; font:inherit; font-size:12px; line-height:20px; cursor:pointer; white-space:nowrap; }
-      .skw-btn:hover { border-color:var(--dsw-alias-border-l2,#c9ccd3); color:var(--dsw-alias-label-primary,#17181a); }
-      .skw-btn.on { color:var(--dsw-alias-brand-primary,#2563eb); border-color:var(--dsw-alias-brand-primary,#2563eb); }
-
-      .skw-panel { position:fixed; top:10px; right:10px; bottom:10px; width:min(436px,calc(100vw - 32px)); display:flex; flex-direction:column; background:var(--dsw-alias-bg-layer-1,#fff); border:1px solid var(--dsw-alias-border-l1,#e6e7eb); border-radius:14px; box-shadow:0 18px 44px rgba(16,24,40,.18); overflow:hidden; pointer-events:auto; z-index:55; font-size:13px; color:var(--dsw-alias-label-primary,#17181a); }
-      .skw-panel * { box-sizing:border-box; }
-      .skw-head { flex:none; display:flex; align-items:center; gap:8px; padding:10px 8px 10px 14px; border-bottom:1px solid var(--dsw-alias-border-l1,#e6e7eb); }
-      .skw-head b { font-size:13.5px; font-weight:650; }
-      .skw-meta { color:var(--dsw-alias-label-secondary,#6b7280); font-size:11.5px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:190px; }
+      .skw-tab { height:100%; min-height:0; display:flex; flex-direction:column; background:var(--dsw-alias-bg-layer-1,#fff); color:var(--dsw-alias-label-primary,#17181a); font-size:13px; }
+      .skw-tab * { box-sizing:border-box; }
+      .skw-top { flex:none; display:flex; align-items:center; gap:8px; padding:8px 10px; border-bottom:1px solid var(--dsw-alias-border-l1,#e6e7eb); }
+      .skw-topic { font-size:12px; color:var(--dsw-alias-label-secondary,#6b7280); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:52%; }
+      .skw-meta { font-size:11px; color:var(--dsw-alias-label-secondary,#6b7280); }
       .skw-grow { flex:1; }
       .skw-seg { display:inline-flex; border:1px solid var(--dsw-alias-border-l1,#e6e7eb); border-radius:7px; overflow:hidden; }
       .skw-seg button { border:0; background:transparent; color:var(--dsw-alias-label-secondary,#6b7280); font:inherit; font-size:11.5px; padding:2px 9px; cursor:pointer; }
       .skw-seg button + button { border-left:1px solid var(--dsw-alias-border-l1,#e6e7eb); }
       .skw-seg button.on { background:var(--dsw-alias-brand-primary,#2563eb); color:#fff; }
-      .skw-icon { border:0; background:transparent; color:var(--dsw-alias-label-secondary,#6b7280); cursor:pointer; font:inherit; font-size:13px; line-height:1; width:26px; height:26px; border-radius:6px; display:inline-flex; align-items:center; justify-content:center; }
+      .skw-icon { border:0; background:transparent; color:var(--dsw-alias-label-secondary,#6b7280); cursor:pointer; font:inherit; font-size:13px; line-height:1; width:24px; height:24px; border-radius:6px; display:inline-flex; align-items:center; justify-content:center; }
       .skw-icon:hover { background:var(--dsw-alias-bg-layer-2,#f3f4f6); color:var(--dsw-alias-label-primary,#17181a); }
 
       .skw-body { flex:1; min-height:0; position:relative; display:flex; flex-direction:column; }
-      .skw-canvas { flex:1; min-height:380px; position:relative; }
+      .skw-canvas { flex:1; min-height:280px; position:relative; }
       .skw-canvas svg { position:absolute; inset:0; width:100%; height:100%; overflow:visible; }
 
-      .skw-self { position:absolute; display:flex; flex-direction:column; justify-content:center; gap:2px; padding:0 12px; background:var(--dsw-alias-bg-layer-1,#fff); border:1px solid var(--dsw-alias-brand-primary,#2563eb); border-radius:12px; box-shadow:0 6px 20px rgba(37,99,235,.16); cursor:default; }
+      .skw-self { position:absolute; display:flex; flex-direction:column; justify-content:center; gap:2px; padding:0 10px; background:var(--dsw-alias-bg-layer-1,#fff); border:1px solid var(--dsw-alias-brand-primary,#2563eb); border-radius:12px; box-shadow:0 6px 20px rgba(37,99,235,.16); }
       .skw-self-top { display:flex; align-items:center; gap:6px; width:100%; }
-      .skw-self-title { font-weight:650; font-size:13px; line-height:1.3; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+      .skw-self-title { font-weight:650; font-size:12.5px; line-height:1.3; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
       .skw-self-sub { margin-left:21px; font-size:10.5px; color:var(--dsw-alias-label-secondary,#6b7280); }
 
-      .skw-node { position:absolute; display:flex; align-items:flex-start; gap:6px; padding:5px 13px 5px 7px; background:var(--dsw-alias-bg-layer-1,#fff); border:1px solid var(--dsw-alias-border-l2,#d4d8e0); border-radius:9px; box-shadow:0 1px 3px rgba(16,24,40,.05); cursor:pointer; transition:border-color .15s, box-shadow .15s, transform .15s; }
+      .skw-node { position:absolute; display:flex; align-items:flex-start; gap:6px; padding:5px 13px 5px 7px; background:var(--dsw-alias-bg-layer-1,#fff); border:1px solid var(--dsw-alias-border-l2,#d4d8e0); border-radius:9px; box-shadow:0 1px 3px rgba(16,24,40,.05); cursor:pointer; transition:border-color .15s, box-shadow .15s; }
       .skw-node:hover { border-color:var(--dsw-alias-brand-primary,#2563eb); box-shadow:0 4px 14px rgba(16,24,40,.12); }
       .skw-node.sel { border-color:var(--dsw-alias-brand-primary,#2563eb); box-shadow:0 0 0 3px rgba(37,99,235,.15), 0 6px 18px rgba(37,99,235,.16); }
       .skw-node .tx { overflow:hidden; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; line-height:1.28; }
       .skw-kb { width:15px; height:15px; border-radius:4px; flex:none; display:inline-flex; align-items:center; justify-content:center; font-size:9px; font-weight:700; color:#fff; margin-top:1px; }
       .skw-dot { position:absolute; top:5px; right:5px; width:6px; height:6px; border-radius:50%; }
+      .skw-more { position:absolute; left:50%; bottom:6px; transform:translateX(-50%); font-size:11px; color:var(--dsw-alias-label-secondary,#6b7280); }
 
-      .skw-more { position:absolute; left:50%; bottom:8px; transform:translateX(-50%); font-size:11px; color:var(--dsw-alias-label-secondary,#6b7280); }
-
-      .skw-sheet { flex:none; border-top:1px solid var(--dsw-alias-border-l1,#e6e7eb); background:var(--dsw-alias-bg-layer-1,#fff); padding:11px 14px 12px; box-shadow:0 -8px 22px rgba(16,24,40,.05); max-height:46vh; overflow:auto; }
+      .skw-sheet { flex:none; border-top:1px solid var(--dsw-alias-border-l1,#e6e7eb); background:var(--dsw-alias-bg-layer-1,#fff); padding:10px 12px 11px; box-shadow:0 -8px 22px rgba(16,24,40,.05); max-height:46%; overflow:auto; }
       .skw-sheet .k { font-size:10.5px; color:var(--dsw-alias-label-secondary,#6b7280); letter-spacing:.3px; }
-      .skw-sheet h3 { margin:4px 0 6px; font-size:14px; line-height:1.4; }
+      .skw-sheet h3 { margin:4px 0 6px; font-size:13.5px; line-height:1.4; }
       .skw-pills { display:flex; gap:6px; flex-wrap:wrap; margin-bottom:8px; }
       .skw-pill { display:inline-flex; align-items:center; gap:5px; padding:1px 7px; border-radius:999px; background:var(--dsw-alias-bg-layer-2,#f2f4f8); color:var(--dsw-alias-label-secondary,#6b7280); font-size:11px; }
       .skw-pill .d { width:6px; height:6px; border-radius:50%; }
-      .skw-sheet p { margin:0 0 10px; font-size:12.5px; line-height:1.6; color:var(--dsw-alias-label-primary,#17181a); }
-      .skw-acts { display:flex; gap:7px; }
+      .skw-sheet p { margin:0 0 8px; font-size:12.5px; line-height:1.6; }
+      .skw-acts { display:flex; gap:7px; flex-wrap:wrap; }
       .skw-b { border:1px solid var(--dsw-alias-border-l1,#e6e7eb); background:var(--dsw-alias-bg-layer-1,#fff); color:inherit; border-radius:7px; padding:4px 11px; font:inherit; font-size:12px; cursor:pointer; }
       .skw-b:hover { border-color:var(--dsw-alias-border-l2,#c9ccd3); }
       .skw-b.primary { background:var(--dsw-alias-brand-primary,#2563eb); border-color:var(--dsw-alias-brand-primary,#2563eb); color:#fff; }
       .skw-b.danger { color:var(--dsw-alias-state-error-primary,#dc2626); }
       .skw-edit { display:flex; flex-direction:column; gap:6px; }
       .skw-edit input, .skw-edit select, .skw-edit textarea { border:1px solid var(--dsw-alias-border-l1,#e6e7eb); border-radius:7px; padding:5px 8px; background:var(--dsw-alias-bg-layer-1,#fff); color:inherit; font:inherit; font-size:12.5px; outline:none; width:100%; }
-      .skw-edit textarea { min-height:74px; resize:vertical; }
+      .skw-edit textarea { min-height:70px; resize:vertical; }
 
-      .skw-list { flex:1; overflow:auto; padding:8px 12px 14px; }
+      .skw-list { flex:1; min-height:0; overflow:auto; padding:6px 10px 14px; }
       .skw-sect { display:flex; align-items:baseline; gap:8px; margin:10px 0 5px; padding-bottom:4px; border-bottom:1px solid var(--dsw-alias-border-l1,#e6e7eb); font-size:11.5px; font-weight:650; color:var(--dsw-alias-label-secondary,#6b7280); }
       .skw-sect:first-child { margin-top:0; }
       .skw-sect-x { margin-left:auto; font-weight:500; }
@@ -756,16 +750,14 @@ window.__ModuleLoader__.load({
       .skw-row.sel { background:rgba(37,99,235,.07); }
       .skw-row-t { display:flex; align-items:baseline; gap:7px; font-weight:600; font-size:12.5px; }
       .skw-row-s { color:var(--dsw-alias-label-secondary,#6b7280); font-size:11px; margin-top:2px; }
-      .skw-empty { padding:26px 16px; text-align:center; color:var(--dsw-alias-label-secondary,#6b7280); font-size:12.5px; line-height:1.6; }
+      .skw-empty { padding:26px 16px; text-align:center; color:var(--dsw-alias-label-secondary,#6b7280); font-size:12.5px; line-height:1.6; white-space:pre-line; }
       .skw-terms { color:var(--dsw-alias-label-secondary,#6b7280); font-size:11px; border-bottom:1px dashed var(--dsw-alias-border-l1,#e6e7eb); padding-bottom:6px; margin-bottom:4px; }
-
-      .skw-foot { flex:none; display:flex; align-items:center; gap:8px; padding:8px 12px; border-top:1px solid var(--dsw-alias-border-l1,#e6e7eb); background:var(--dsw-alias-bg-layer-1,#fff); font-size:11.5px; color:var(--dsw-alias-label-secondary,#6b7280); }
-
-      .skw-rail { position:fixed; top:50%; right:10px; transform:translateY(-50%); width:36px; padding:12px 0; display:flex; flex-direction:column; align-items:center; gap:9px; background:var(--dsw-alias-bg-layer-1,#fff); border:1px solid var(--dsw-alias-border-l1,#e6e7eb); border-radius:12px; box-shadow:0 10px 26px rgba(16,24,40,.14); cursor:pointer; pointer-events:auto; z-index:55; }
-      .skw-rail:hover { border-color:var(--dsw-alias-brand-primary,#2563eb); }
-      .skw-rail-badge { min-width:18px; height:18px; padding:0 5px; border-radius:9px; background:var(--dsw-alias-brand-primary,#2563eb); color:#fff; font-size:10.5px; font-weight:700; display:flex; align-items:center; justify-content:center; }
-      .skw-rail-v { writing-mode:vertical-rl; letter-spacing:2px; font-size:11.5px; color:var(--dsw-alias-label-secondary,#6b7280); }
+      .skw-foot { flex:none; padding:6px 10px; border-top:1px solid var(--dsw-alias-border-l1,#e6e7eb); font-size:11px; color:var(--dsw-alias-label-secondary,#6b7280); }
     `;
+
+    /** 右栏里的工作区：类型注册进 ctx.sidebarRightTabs，内容的键就是类型的 id。 */
+    const TAB_ID = 'saibo-kanban-workspace';
+    const TAB_KIND = 'saibo-workspace';
 
     /** 图上的六个坑位：按权重依次坐进去，角度避开中心卡的左右两侧，免得卡片压到中心。 */
     const SLOTS = [
@@ -792,112 +784,55 @@ window.__ModuleLoader__.load({
     });
     const nodeFont = index => (index < 3 ? 11.5 : index < 5 ? 10.5 : 10);
 
-    /** 工作区状态在所有 kanban 入口之间共享：按钮负责打开，根级浮层负责渲染。 */
-    const overlayStore = {
-      open: false,
-      collapsed: false,
-      loading: false,
-      error: '',
-      data: null,
-      sessionId: '',
-      messageId: '',
-      view: 'graph'
-    };
-    const overlayListeners = new Set();
+    /** apply 里拿到右栏服务，组件里要用来兜底拿会话 id。 */
+    let rightApiRef = null;
 
-    function overlayPatch(patch) {
-      Object.assign(overlayStore, patch);
-      for (const listener of Array.from(overlayListeners)) listener();
-    }
+    /** 右栏里的工作区面板。收起、关闭、拖动都是右栏自己的事，这里只管内容。 */
+    function WorkspaceTab(props) {
+      const useTabInfo = props && props.useTabInfo;
+      let info = null;
+      if (typeof useTabInfo === 'function') {
+        try { info = useTabInfo(); } catch { info = null; }
+      }
+      const mountedId = rightApiRef && rightApiRef.mounted && typeof rightApiRef.mounted.getSnapshot === 'function'
+        ? rightApiRef.mounted.getSnapshot()
+        : undefined;
+      const sessionId = (props && props.sessionId) || mountedId || '';
 
-    function useOverlayStore() {
-      const [, bump] = useState(0);
-      useEffect(() => {
-        const listener = () => bump(value => value + 1);
-        overlayListeners.add(listener);
-        return () => { overlayListeners.delete(listener); };
-      }, []);
-      return overlayStore;
-    }
-
-    /** 助手消息旁的动作：打开工作区。 */
-    function WorkspaceAction(props) {
-      const store = useOverlayStore();
-      const sessionId = props && props.sessionId ? props.sessionId : '';
-      const messageId = props && props.messageId ? props.messageId : '';
-      const mine = store.sessionId === sessionId;
-
-      const load = useCallback(() => {
-        if (overlayStore.loading) return;
-        overlayPatch({
-          open: true,
-          collapsed: false,
-          loading: true,
-          error: '',
-          sessionId,
-          messageId,
-          data: overlayStore.sessionId === sessionId ? overlayStore.data : null
-        });
-        api('workspace', { sessionId, messageId })
-          .then(result => overlayPatch({ loading: false, data: result, error: '' }))
-          .catch(error => overlayPatch({
-            loading: false,
-            error: error && error.message ? error.message : '检索失败'
-          }));
-      }, [sessionId, messageId]);
-
-      const toggle = useCallback(event => {
-        if (event && event.stopPropagation) event.stopPropagation();
-        if (!mine || !overlayStore.data) { load(); return; }
-        if (overlayStore.open && !overlayStore.collapsed) { overlayPatch({ open: false }); return; }
-        overlayPatch({ open: true, collapsed: false });
-      }, [mine, load]);
-
-      const count = mine && store.data && Array.isArray(store.data.nodes) ? store.data.nodes.length : 0;
-      const label = store.loading && mine ? '工作区 …' : (count ? '工作区 ' + count : '工作区');
-
-      return h('span', { className: 'skw-wrap' },
-        h('style', null, WS_CSS),
-        h('button', {
-          type: 'button',
-          className: 'skw-btn' + (mine && store.open && !store.collapsed ? ' on' : ''),
-          title: '看板工作区：这个会话相关的卡片',
-          onClick: toggle
-        }, label)
-      );
-    }
-
-    /** 根级浮层：工作区面板。右边缘贴边，收起成竖条。 */
-    function WorkspaceOverlay() {
-      const store = useOverlayStore();
+      const [data, setData] = useState(null);
+      const [error, setError] = useState('');
+      const [loading, setLoading] = useState(false);
+      const [view, setView] = useState('graph');
       const [selected, setSelected] = useState(null);
       const [editing, setEditing] = useState(null);
       const [saving, setSaving] = useState(false);
       const [size, setSize] = useState({ w: DESIGN_W, h: DESIGN_H });
       const canvasRef = useRef(null);
-      const data = store.data;
-      const view = store.view;
+
       const nodes = (data && Array.isArray(data.nodes)) ? data.nodes : [];
       const changes = (data && Array.isArray(data.changes)) ? data.changes : [];
 
-      useEffect(() => {
-        if (!store.open) { setSelected(null); setEditing(null); }
-      }, [store.open]);
+      const reload = useCallback(() => {
+        if (!sessionId) { setError('还没有打开的会话'); return; }
+        setLoading(true);
+        api('workspace', { sessionId })
+          .then(result => { setData(result); setError(''); })
+          .catch(err => setError(err && err.message ? err.message : '检索失败'))
+          .finally(() => setLoading(false));
+      }, [sessionId]);
+
+      useEffect(() => { reload(); }, [reload]);
 
       useEffect(() => {
-        if (!store.open) return undefined;
-        const onKey = event => {
-          if (event.key !== 'Escape') return;
-          if (editing) { setEditing(null); return; }
-          if (selected) { setSelected(null); return; }
-          overlayPatch({ open: false });
-        };
-        window.addEventListener('keydown', onKey);
-        return () => window.removeEventListener('keydown', onKey);
-      }, [store.open, selected, editing]);
+        const actions = info && info.tab && info.tab.actions;
+        if (!actions || typeof actions.bindCommands !== 'function') return undefined;
+        try { return actions.bindCommands({ refresh: reload }); } catch { return undefined; }
+      }, [info, reload]);
+
+      useEffect(() => { setSelected(null); setEditing(null); }, [sessionId]);
 
       useEffect(() => {
-        if (!store.open || store.collapsed || view !== 'graph') return undefined;
+        if (view !== 'graph') return undefined;
         const el = canvasRef.current;
         if (!el) return undefined;
         const measure = () => {
@@ -912,42 +847,29 @@ window.__ModuleLoader__.load({
         const observer = new ResizeObserver(measure);
         observer.observe(el);
         return () => observer.disconnect();
-      }, [store.open, store.collapsed, view, data]);
+      }, [view, data]);
 
       const patchNode = useCallback((id, patch) => {
-        const base = overlayStore.data;
-        if (!base) return;
-        overlayPatch({
-          data: {
+        setData(base => {
+          if (!base) return base;
+          return {
             ...base,
             nodes: (base.nodes || []).map(node => node.id === id ? { ...node, ...patch } : node),
             changes: (base.changes || []).map(change => change.id === id ? { ...change, ...patch } : change)
-          }
+          };
         });
       }, []);
 
       const dropNode = useCallback(id => {
-        const base = overlayStore.data;
-        if (!base) return;
-        overlayPatch({
-          data: {
+        setData(base => {
+          if (!base) return base;
+          return {
             ...base,
             nodes: (base.nodes || []).filter(node => node.id !== id),
             changes: (base.changes || []).filter(change => change.id !== id)
-          }
+          };
         });
         setSelected(null);
-      }, []);
-
-      const startEdit = useCallback(node => {
-        if (!node || !node.id) return;
-        setEditing({
-          id: node.id,
-          rev: node.rev,
-          title: node.title,
-          status: node.status,
-          body: node.body || ''
-        });
       }, []);
 
       const saveEdit = useCallback(() => {
@@ -990,92 +912,62 @@ window.__ModuleLoader__.load({
         api('delete', { id: node.id }).then(() => dropNode(node.id)).catch(() => {});
       }, [dropNode]);
 
-      if (!store.open) return null;
-
-      if (store.collapsed) {
-        return h('div', { style: { pointerEvents: 'none' } },
-          h('style', null, WS_CSS),
-          h('div', {
-            className: 'skw-rail',
-            title: '展开工作区',
-            onClick: () => overlayPatch({ collapsed: false })
-          },
-            nodes.length ? h('div', { className: 'skw-rail-badge' }, String(nodes.length)) : null,
-            h('div', { className: 'skw-rail-v' }, '工作区')
-          )
-        );
-      }
-
       const focus = nodes.find(node => node.id === selected) || null;
-      const shown = nodes.slice(0, MAX_NODES);
-      const restCount = nodes.length - shown.length;
 
-      const scale = Math.max(0.62, Math.min(1.05, Math.min(size.w / DESIGN_W, size.h / DESIGN_H)));
-      const cx = size.w / 2;
-      const cy = size.h / 2;
-      const selfW = Math.min(190, Math.max(150, size.w * 0.46));
-      const selfH = 62;
-
-      const placed = shown.map((node, index) => {
-        const slot = SLOTS[Math.min(index, SLOTS.length - 1)];
-        const rad = (slot.deg * Math.PI) / 180;
-        const dim = nodeSize(index);
-        return {
-          node,
-          index,
-          w: dim.w,
-          h: dim.h,
-          x: cx + slot.r * scale * Math.cos(rad),
-          y: cy - slot.r * scale * Math.sin(rad)
-        };
-      });
-
-      const graph = () => h('div', { className: 'skw-canvas', ref: canvasRef },
-        h('svg', null, placed.map(box => h('line', {
-          key: 'l' + box.node.id,
-          x1: cx,
-          y1: cy,
-          x2: box.x,
-          y2: box.y,
-          stroke: box.node.changed ? '#2563eb' : '#cbd3e0',
-          strokeWidth: (0.8 + box.node.w * 1.4).toFixed(2),
-          strokeOpacity: (0.3 + box.node.w * 0.6).toFixed(2),
-          strokeDasharray: box.node.changed ? '' : ''
-        }))),
-        h('div', {
-          className: 'skw-self',
-          style: { left: cx - selfW / 2, top: cy - selfH / 2, width: selfW, height: selfH }
-        },
-          h('div', { className: 'skw-self-top' },
-            h('span', { className: 'skw-kb', style: { background: '#2563eb' } }, '话'),
-            h('span', { className: 'skw-self-title', title: data.topic || '' }, data.topic || '本会话')
-          ),
-          h('div', { className: 'skw-self-sub' }, nodes.length + ' 条相关 · 本会话')
-        ),
-        placed.map(box => h('div', {
-          key: box.node.id,
-          className: 'skw-node' + (selected === box.node.id ? ' sel' : ''),
-          style: {
-            left: box.x - box.w / 2,
-            top: box.y - box.h / 2,
-            width: box.w,
-            height: box.h,
-            borderRadius: box.index < 3 ? 10 : 8
+      const graph = () => {
+        const shown = nodes.slice(0, MAX_NODES);
+        const restCount = nodes.length - shown.length;
+        const scale = Math.max(0.62, Math.min(1.35, Math.min(size.w / DESIGN_W, size.h / DESIGN_H)));
+        const cx = size.w / 2;
+        const cy = size.h / 2;
+        const selfW = Math.min(190, Math.max(140, size.w * 0.42));
+        const selfH = 58;
+        const placed = shown.map((node, index) => {
+          const slot = SLOTS[Math.min(index, SLOTS.length - 1)];
+          const rad = (slot.deg * Math.PI) / 180;
+          const dim = nodeSize(index);
+          return {
+            node, index, w: dim.w, h: dim.h,
+            x: cx + slot.r * scale * Math.cos(rad),
+            y: cy - slot.r * scale * Math.sin(rad)
+          };
+        });
+        return h('div', { className: 'skw-canvas', ref: canvasRef },
+          h('svg', null, placed.map(box => h('line', {
+            key: 'l' + box.node.id,
+            x1: cx, y1: cy, x2: box.x, y2: box.y,
+            stroke: box.node.changed ? '#2563eb' : '#cbd3e0',
+            strokeWidth: (0.8 + box.node.w * 1.4).toFixed(2),
+            strokeOpacity: (0.3 + box.node.w * 0.6).toFixed(2)
+          }))),
+          h('div', {
+            className: 'skw-self',
+            style: { left: cx - selfW / 2, top: cy - selfH / 2, width: selfW, height: selfH }
           },
-          title: box.node.title,
-          onClick: () => setSelected(box.node.id === selected ? null : box.node.id)
-        },
-          h('span', {
-            className: 'skw-kb',
-            style: { background: KIND_COLOR[box.node.kind] || '#94a3b8' }
-          }, KIND_CHAR[box.node.kind] || '卡'),
-          h('span', { className: 'tx', style: { fontSize: nodeFont(box.index) } }, box.node.title),
-          h('span', { className: 'skw-dot', style: { background: STATUS_COLOR[box.node.status] || '#9aa1ad' } })
-        )),
-        restCount > 0
-          ? h('div', { className: 'skw-more' }, '＋ ' + restCount + ' 条在列表里')
-          : null
-      );
+            h('div', { className: 'skw-self-top' },
+              h('span', { className: 'skw-kb', style: { background: '#2563eb' } }, '话'),
+              h('span', { className: 'skw-self-title', title: (data && data.topic) || '' }, (data && data.topic) || '本会话')
+            ),
+            h('div', { className: 'skw-self-sub' }, nodes.length + ' 条相关 · 本会话')
+          ),
+          placed.map(box => h('div', {
+            key: box.node.id,
+            className: 'skw-node' + (selected === box.node.id ? ' sel' : ''),
+            style: {
+              left: box.x - box.w / 2, top: box.y - box.h / 2,
+              width: box.w, height: box.h,
+              borderRadius: box.index < 3 ? 10 : 8
+            },
+            title: box.node.title,
+            onClick: () => setSelected(box.node.id === selected ? null : box.node.id)
+          },
+            h('span', { className: 'skw-kb', style: { background: KIND_COLOR[box.node.kind] || '#94a3b8' } }, KIND_CHAR[box.node.kind] || '卡'),
+            h('span', { className: 'tx', style: { fontSize: nodeFont(box.index) } }, box.node.title),
+            h('span', { className: 'skw-dot', style: { background: STATUS_COLOR[box.node.status] || '#9aa1ad' } })
+          )),
+          restCount > 0 ? h('div', { className: 'skw-more' }, '＋ ' + restCount + ' 条在列表里') : null
+        );
+      };
 
       const row = node => h('div', {
         key: node.id,
@@ -1083,7 +975,7 @@ window.__ModuleLoader__.load({
         onClick: () => setSelected(node.id === selected ? null : node.id)
       },
         h('div', { className: 'skw-row-t' },
-          h('span', null, (KIND_CHAR[node.kind] || '卡')),
+          h('span', null, KIND_CHAR[node.kind] || '卡'),
           h('span', { style: { flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, node.title)
         ),
         h('div', { className: 'skw-row-s' },
@@ -1100,7 +992,7 @@ window.__ModuleLoader__.load({
           : changes.map(row),
         h('div', { className: 'skw-sect' }, h('span', null, '相关条目'), h('span', { className: 'skw-sect-x' }, nodes.length ? nodes.length + ' 条' : null)),
         h('div', { className: 'skw-terms' },
-          '话题：' + ((data.terms && data.terms.length) ? data.terms.join(' · ') : '（没有命中词）')),
+          '话题：' + (((data && data.terms) && data.terms.length) ? data.terms.join(' · ') : '（没有命中词）')),
         nodes.length === 0
           ? h('div', { className: 'skw-empty' }, '看板上还没有和这段对话相关的条目。\n让我把结论记一条，下次这里就有东西。')
           : nodes.map(row)
@@ -1149,7 +1041,12 @@ window.__ModuleLoader__.load({
           h('p', null, focus.body ? displayContent(focus.body) : '（没有正文）'),
           focus.historyLine ? h('p', { style: { fontSize: 11.5, opacity: .8 } }, focus.historyLine) : null,
           h('div', { className: 'skw-acts' },
-            h('button', { className: 'skw-b primary', onClick: () => startEdit(focus) }, '编辑'),
+            h('button', {
+              className: 'skw-b primary',
+              onClick: () => setEditing({
+                id: focus.id, rev: focus.rev, title: focus.title, status: focus.status, body: focus.body || ''
+              })
+            }, '编辑'),
             focus.changed && focus.previousRev
               ? h('button', { className: 'skw-b', onClick: () => rollback(focus) }, '回滚')
               : null,
@@ -1162,36 +1059,25 @@ window.__ModuleLoader__.load({
         );
       };
 
-      return h('div', { style: { pointerEvents: 'none' } },
+      return h('div', { className: 'skw-tab' },
         h('style', null, WS_CSS),
-        h('div', { className: 'skw-panel' },
-          h('div', { className: 'skw-head' },
-            h('b', null, '工作区'),
-            h('span', { className: 'skw-meta', title: (data && data.topic) || '' }, store.error ? '出错了' : (nodes.length + ' 条相关')),
-            h('span', { className: 'skw-grow' }),
-            h('div', { className: 'skw-seg' },
-              h('button', { className: view === 'graph' ? 'on' : '', onClick: () => overlayPatch({ view: 'graph' }) }, '图'),
-              h('button', { className: view === 'list' ? 'on' : '', onClick: () => overlayPatch({ view: 'list' }) }, '列')
-            ),
-            h('button', { className: 'skw-icon', title: '收起', onClick: () => overlayPatch({ collapsed: true }) }, '—'),
-            h('button', { className: 'skw-icon', title: '关闭', onClick: () => overlayPatch({ open: false }) }, '×')
+        h('div', { className: 'skw-top' },
+          h('span', { className: 'skw-topic', title: (data && data.topic) || '' },
+            loading ? '读取中…' : ((data && data.topic) || '本会话')),
+          h('span', { className: 'skw-meta' }, nodes.length + ' 条'),
+          h('span', { className: 'skw-grow' }),
+          h('div', { className: 'skw-seg' },
+            h('button', { className: view === 'graph' ? 'on' : '', onClick: () => setView('graph') }, '图'),
+            h('button', { className: view === 'list' ? 'on' : '', onClick: () => setView('list') }, '列')
           ),
-          store.loading && !data
-            ? h('div', { className: 'skw-empty' }, '检索中…')
-            : store.error
-              ? h('div', { className: 'skw-empty' }, store.error)
-              : !data
-                ? h('div', { className: 'skw-empty' }, '没有数据')
-                : h('div', { className: 'skw-body' },
-                  view === 'graph' ? graph() : list()
-                ),
-          sheet(),
-          h('div', { className: 'skw-foot' },
-            h('span', null, '本轮改动 ' + changes.length + ' · 相关 ' + nodes.length),
-            h('span', { className: 'skw-grow' }),
-            h('span', null, '只展示 · 不进模型')
-          )
-        )
+          h('button', { className: 'skw-icon', title: '重新检索', onClick: reload }, '⟳')
+        ),
+        error
+          ? h('div', { className: 'skw-empty' }, error)
+          : !data
+            ? h('div', { className: 'skw-empty' }, '读取中…')
+            : h('div', { className: 'skw-body' }, view === 'graph' ? graph() : list()),
+        sheet()
       );
     }
 
@@ -1205,19 +1091,60 @@ window.__ModuleLoader__.load({
           label: '看板'
         }, Panel));
 
-        ctx.slots.inject('conversation.chat.assistant-actions', () => ctx.slots.register({
-          name: 'conversation.chat.assistant-actions',
-          id: 'saibo-workspace',
-          order: 21,
-          label: '工作区'
-        }, WorkspaceAction));
+        const tabsApi = ctx.get('sidebarRightTabs');
+        const rightApi = ctx.get('sidebarRight');
+        rightApiRef = rightApi || null;
+        if (!tabsApi || !rightApi) return;
 
-        ctx.slots.inject('shell.overlay', () => ctx.slots.register({
-          name: 'shell.overlay',
-          id: 'saibo-workspace-overlay',
-          order: 40,
-          label: '工作区'
-        }, WorkspaceOverlay));
+        // 1) 注册标签类型（page 类型：没有 patterns，用 openTab(kind) 打开）
+        ctx.effect(() => {
+          try {
+            return tabsApi.register({
+              id: TAB_ID,
+              kind: TAB_KIND,
+              title: () => '看板工作区'
+            });
+          } catch (error) {
+            console.warn('saibo-kanban: 注册工作区标签失败', error);
+            return () => {};
+          }
+        }, 'saibo-kanban: 工作区标签类型');
+
+        // 2) 内容挂到 keyed seat，key 就是类型的 id
+        try {
+          ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({
+            name: 'sidebar.right.pane.tab',
+            key: TAB_ID
+          }, WorkspaceTab));
+        } catch (error) {
+          console.warn('saibo-kanban: 挂载工作区标签内容失败', error);
+        }
+
+        // 3) 每个会话第一次有内容时自动打开；用户收起后不再抢
+        ctx.effect(() => {
+          const attempted = new Set();
+          const attempt = sessionId => {
+            if (!sessionId || attempted.has(sessionId)) return;
+            attempted.add(sessionId);
+            try {
+              if (typeof rightApi.isExpanded === 'function' && rightApi.isExpanded()) return;
+            } catch { return; }
+            api('workspace', { sessionId })
+              .then(result => {
+                if (!result || !Array.isArray(result.nodes) || result.nodes.length === 0) return;
+                try { rightApi.openTab(TAB_KIND); } catch { /* 类型没就绪就算了 */ }
+              })
+              .catch(() => {});
+          };
+          const check = () => {
+            try { attempt(rightApi.mounted.getSnapshot()); } catch { /* 忽略 */ }
+          };
+          const stop = typeof rightApi.mounted.subscribe === 'function'
+            ? rightApi.mounted.subscribe(check)
+            : null;
+          check();
+          return () => { if (typeof stop === 'function') stop(); };
+        }, 'saibo-kanban: 自动打开工作区');
       }
     };
   }
