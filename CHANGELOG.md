@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.7
+
+- 修 0.8.6 装不上的问题：`package.json` 被写成了带 UTF-8 BOM 的文件。DSH 安装时校验 package.json 直接 JSON 解析失败（`Unexpected token '\uFEFF'`），于是把整次安装回滚，界面上报「插件来源安装了与所请求不同的包或版本」。
+- 加发布前编码检查 `test/bom.mjs`：任何文件开头带 BOM 就让测试失败，已接进 `npm test`。以后改文件别用 PowerShell 5.1 的 `Set-Content -Encoding UTF8`，它默认写 BOM。
+
 ## 0.8.6
 
 - 看板弹窗改成「工作区」：助手消息旁的按钮打开右侧浮层，边聊边看，不用切走。
