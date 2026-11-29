@@ -696,12 +696,7 @@ window.__ModuleLoader__.load({
 
     const WS_CSS = `
       .skw-tail { margin:10px 0 2px; font-size:12.5px; }
-      .skw-head { display:flex; align-items:center; gap:8px; width:100%; padding:4px 2px; }
-      .skw-head-main { display:inline-flex; align-items:center; gap:7px; padding:2px 8px 2px 4px; border:0; border-radius:7px; background:transparent; color:var(--dsw-alias-label-secondary,#6b7280); cursor:pointer; font:inherit; font-size:12px; line-height:20px; }
-      .skw-head-main:hover { background:var(--dsw-alias-bg-layer-2,#f3f4f6); color:var(--dsw-alias-label-primary,#17181a); }
-      .skw-head-main.on { color:var(--dsw-alias-brand-primary,#2563eb); }
-      .skw-head-main .n { color:var(--dsw-alias-brand-primary,#2563eb); font-weight:650; }
-      .skw-head-main .ch { font-size:10px; opacity:.75; }
+      .skw-label { font-size:12px; color:var(--dsw-alias-label-secondary,#6b7280); }
       .skw-grow { flex:1; }
       .skw-switch { width:32px; height:18px; flex:none; padding:0; border-radius:9px; border:1px solid var(--dsw-alias-border-l2,#d4d8e0); background:var(--dsw-alias-bg-layer-2,#eef0f4); cursor:pointer; position:relative; transition:background .15s, border-color .15s; }
       .skw-switch .knob { position:absolute; top:2px; left:2px; width:12px; height:12px; border-radius:50%; background:#fff; box-shadow:0 1px 3px rgba(16,24,40,.28); transition:left .15s; }
@@ -858,6 +853,18 @@ window.__ModuleLoader__.load({
       return items;
     }
 
+    /** 开关状态记在浏览器里，默认展开。 */
+    function readOpenPref() {
+      try {
+        const raw = window.localStorage.getItem('saibo.workspace.open');
+        return raw === null ? true : raw === '1';
+      } catch { return true; }
+    }
+
+    function saveOpenPref(open) {
+      try { window.localStorage.setItem('saibo.workspace.open', open ? '1' : '0'); } catch { /* 存不下就算了 */ }
+    }
+
     /** 工作区数据所有轮共一份；只有最新一轮负责渲染。 */
     const wsStore = {
       sessionId: '',
@@ -866,7 +873,7 @@ window.__ModuleLoader__.load({
       loading: false,
       loadedAt: 0,
       view: 'graph',
-      open: false
+      open: readOpenPref()
     };
     const wsListeners = new Set();
 
@@ -922,12 +929,13 @@ window.__ModuleLoader__.load({
       return latest === undefined || seq >= latest;
     }
 
-    /** 中间放「正在做的事」：有进行中的就用它，否则用本轮刚改的；都没有就留空。 */
+    /** 中间放「正在做的事」：进行中的优先，其次本轮刚改的，再次最相关的那张。 */
     function pickCenter(nodes) {
       if (!nodes.length) return null;
       const sorted = nodes.slice().sort((a, b) => b.w - a.w);
       return sorted.find(node => node.status === 'in_progress')
         || sorted.find(node => node.changed)
+        || sorted[0]
         || null;
     }
 
@@ -978,6 +986,7 @@ window.__ModuleLoader__.load({
       const toggle = useCallback(() => {
         const next = !wsStore.open;
         wsPatch({ open: next });
+        saveOpenPref(next);
         if (next && (!wsStore.data || Date.now() - wsStore.loadedAt > 20000)) loadWorkspace(sessionId);
       }, [sessionId]);
 
@@ -1085,7 +1094,8 @@ window.__ModuleLoader__.load({
               h('span', { className: 'skw-self-title' }, center.title)
             ),
             h('div', { className: 'skw-self-sub' },
-              (center.status === 'in_progress' ? '正在做' : '最相关') + ' · ' + center.statusLabel)
+              (center.status === 'in_progress' ? '正在做' : center.changed ? '刚改的' : '最相关')
+              + ' · ' + center.statusLabel)
           ) : null,
           items.map(it => h('div', {
             key: it.node.id,
@@ -1197,48 +1207,30 @@ window.__ModuleLoader__.load({
 
       return h('div', { className: 'skw-tail' },
         h('style', null, WS_CSS),
-        h('div', { className: 'skw-head' },
-          h('button', {
-            type: 'button',
-            className: 'skw-head-main' + (store.open ? ' on' : ''),
-            onClick: toggle,
-            title: store.open ? '收起工作区' : '展开工作区'
-          },
-            h('span', { className: 'ch' }, store.open ? '▾' : '▸'),
-            h('span', null, '工作区'),
-            store.loading && !data
-              ? h('span', null, '…')
-              : nodes.length
-                ? h('span', { className: 'n' }, nodes.length + ' 条')
-                : null,
-            changes.length ? h('span', null, '· 本轮改了 ' + changes.length) : null
-          ),
-          h('span', { className: 'skw-grow' }),
-          h('button', {
-            type: 'button',
-            className: 'skw-switch' + (store.open ? ' on' : ''),
-            onClick: toggle,
-            title: store.open ? '关：收起工作区' : '开：展开工作区',
-            'aria-label': store.open ? '关' : '开'
-          }, h('span', { className: 'knob' }))
-        ),
-        !store.open ? null : h('div', { className: 'skw-box' },
+        h('div', { className: 'skw-box' },
           h('div', { className: 'skw-box-bar' },
-            h('span', { className: 'skw-hint' },
-              changes.length ? '本轮改了 ' + changes.length + ' 条，共 ' + nodes.length + ' 条相关' : nodes.length + ' 条相关'),
-            h('span', { className: 'skw-grow' }),
+            h('span', { className: 'skw-label' }, '工作区'),
             h('div', { className: 'skw-seg' },
               h('button', { className: store.view === 'graph' ? 'on' : '', onClick: () => wsPatch({ view: 'graph' }) }, '图'),
               h('button', { className: store.view === 'list' ? 'on' : '', onClick: () => wsPatch({ view: 'list' }) }, '列')
             ),
-            h('button', { className: 'skw-icon', title: '重新检索', onClick: () => loadWorkspace(sessionId) }, '⟳')
+            h('button', { className: 'skw-icon', title: '重新检索', onClick: () => loadWorkspace(sessionId) }, '⟳'),
+            h('span', { className: 'skw-grow' }),
+            changes.length ? h('span', { className: 'skw-hint' }, '本轮改了 ' + changes.length) : null,
+            h('button', {
+              type: 'button',
+              className: 'skw-switch' + (store.open ? ' on' : ''),
+              onClick: toggle,
+              title: store.open ? '关：收起工作区' : '开：展开工作区',
+              'aria-label': store.open ? '关' : '开'
+            }, h('span', { className: 'knob' }))
           ),
-          store.error
+          !store.open ? null : (store.error
             ? h('div', { className: 'skw-empty' }, store.error)
             : !data
               ? h('div', { className: 'skw-empty' }, '读取中…')
-              : h('div', { className: 'skw-body' }, store.view === 'graph' ? graph() : list()),
-          sheet()
+              : h('div', { className: 'skw-body' }, store.view === 'graph' ? graph() : list())),
+          !store.open ? null : sheet()
         )
       );
     }
