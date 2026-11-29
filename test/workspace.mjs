@@ -40,7 +40,15 @@ const messages = [
   { role: 'user', content: [{ type: 'text', text: '图谱里节点大小和距离怎么定？' }] },
   { role: 'assistant', content: [{ type: 'text', text: '按关联分归一化。' }] },
   { role: 'user', content: [{ type: 'text', text: '工作区放哪儿？' }] },
-  { role: 'assistant', content: [{ type: 'text', text: '对话右侧浮层。' }] }
+  { role: 'assistant', content: [{ type: 'text', text: '对话右侧浮层。' }] },
+  // 运行时会塞这种上下文块，不该被当成用户话题
+  {
+    role: 'user',
+    content: [{
+      type: 'text',
+      text: 'Time sampled while preparing turn 137, step 1: 2026-11-29T22:35:46+08:00[Asia/Shanghai]\nCurrent working directory: C:\\work'
+    }]
+  }
 ];
 
 const ctx = {
@@ -99,6 +107,12 @@ await ok('不是最新那条助手消息时不给本轮改动', () => {
   const out = workspaceView(ctx, store, turnState, { sessionId: 's1', messageId: 'm2' }, {});
   assert.equal(out.changes.length, 0);
   assert.equal(out.nodes.some(node => node.changed), false);
+});
+
+await ok('跳过运行时上下文，不把它当话题', () => {
+  const out = workspaceView(ctx, store, turnState, { sessionId: 's1', messageId: 'm4' }, {});
+  assert.ok(!/Time sampled/i.test(out.topic), '话题不能是运行时那行：' + out.topic);
+  assert.equal(out.topic, '工作区放哪儿？');
 });
 
 await ok('没有会话消息时返回空工作区', () => {

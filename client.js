@@ -696,16 +696,21 @@ window.__ModuleLoader__.load({
 
     const WS_CSS = `
       .skw-tail { margin:10px 0 2px; font-size:12.5px; }
-      .skw-tail-head { display:inline-flex; align-items:center; gap:7px; padding:3px 9px 3px 7px; border:1px solid var(--dsw-alias-border-l1,#e6e7eb); border-radius:8px; background:var(--dsw-alias-bg-layer-1,#fff); color:var(--dsw-alias-label-secondary,#6b7280); cursor:pointer; font:inherit; font-size:12px; line-height:20px; }
-      .skw-tail-head:hover { border-color:var(--dsw-alias-border-l2,#c9ccd3); color:var(--dsw-alias-label-primary,#17181a); }
-      .skw-tail-head.on { color:var(--dsw-alias-brand-primary,#2563eb); border-color:var(--dsw-alias-brand-primary,#2563eb); }
-      .skw-tail-head .n { color:var(--dsw-alias-brand-primary,#2563eb); font-weight:650; }
-      .skw-tail-head .ch { font-size:10px; opacity:.75; }
-
-      .skw-box { margin-top:8px; border:1px solid var(--dsw-alias-border-l1,#e6e7eb); border-radius:11px; background:var(--dsw-alias-bg-layer-1,#fff); overflow:hidden; display:flex; flex-direction:column; }
-      .skw-box-bar { display:flex; align-items:center; gap:8px; padding:7px 10px; border-bottom:1px solid var(--dsw-alias-border-l1,#e6e7eb); }
-      .skw-topic { font-size:11.5px; color:var(--dsw-alias-label-secondary,#6b7280); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:52%; }
+      .skw-head { display:flex; align-items:center; gap:8px; width:100%; padding:4px 2px; }
+      .skw-head-main { display:inline-flex; align-items:center; gap:7px; padding:2px 8px 2px 4px; border:0; border-radius:7px; background:transparent; color:var(--dsw-alias-label-secondary,#6b7280); cursor:pointer; font:inherit; font-size:12px; line-height:20px; }
+      .skw-head-main:hover { background:var(--dsw-alias-bg-layer-2,#f3f4f6); color:var(--dsw-alias-label-primary,#17181a); }
+      .skw-head-main.on { color:var(--dsw-alias-brand-primary,#2563eb); }
+      .skw-head-main .n { color:var(--dsw-alias-brand-primary,#2563eb); font-weight:650; }
+      .skw-head-main .ch { font-size:10px; opacity:.75; }
       .skw-grow { flex:1; }
+      .skw-switch { width:32px; height:18px; flex:none; padding:0; border-radius:9px; border:1px solid var(--dsw-alias-border-l2,#d4d8e0); background:var(--dsw-alias-bg-layer-2,#eef0f4); cursor:pointer; position:relative; transition:background .15s, border-color .15s; }
+      .skw-switch .knob { position:absolute; top:2px; left:2px; width:12px; height:12px; border-radius:50%; background:#fff; box-shadow:0 1px 3px rgba(16,24,40,.28); transition:left .15s; }
+      .skw-switch.on { background:var(--dsw-alias-brand-primary,#2563eb); border-color:var(--dsw-alias-brand-primary,#2563eb); }
+      .skw-switch.on .knob { left:16px; }
+
+      .skw-box { margin-top:6px; border:1px solid var(--dsw-alias-border-l1,#e6e7eb); border-radius:11px; background:var(--dsw-alias-bg-layer-1,#fff); overflow:hidden; display:flex; flex-direction:column; }
+      .skw-box-bar { display:flex; align-items:center; gap:8px; padding:6px 10px; border-bottom:1px solid var(--dsw-alias-border-l1,#e6e7eb); }
+      .skw-hint { font-size:11px; color:var(--dsw-alias-label-secondary,#6b7280); }
       .skw-seg { display:inline-flex; border:1px solid var(--dsw-alias-border-l1,#e6e7eb); border-radius:7px; overflow:hidden; }
       .skw-seg button { border:0; background:transparent; color:var(--dsw-alias-label-secondary,#6b7280); font:inherit; font-size:11px; padding:1px 8px; cursor:pointer; }
       .skw-seg button + button { border-left:1px solid var(--dsw-alias-border-l1,#e6e7eb); }
@@ -714,12 +719,12 @@ window.__ModuleLoader__.load({
       .skw-icon:hover { background:var(--dsw-alias-bg-layer-2,#f3f4f6); color:var(--dsw-alias-label-primary,#17181a); }
 
       .skw-body { position:relative; display:flex; flex-direction:column; }
-      .skw-canvas { position:relative; height:340px; }
+      .skw-canvas { position:relative; height:420px; }
       .skw-canvas svg { position:absolute; inset:0; width:100%; height:100%; overflow:visible; }
 
-      .skw-self { position:absolute; display:flex; flex-direction:column; justify-content:center; gap:2px; padding:0 10px; background:var(--dsw-alias-bg-layer-1,#fff); border:1px solid var(--dsw-alias-brand-primary,#2563eb); border-radius:12px; box-shadow:0 6px 20px rgba(37,99,235,.16); }
+      .skw-self { position:absolute; display:flex; flex-direction:column; justify-content:center; gap:2px; padding:0 11px; background:linear-gradient(180deg,#fff,#f7f9ff); border:1px solid var(--dsw-alias-brand-primary,#2563eb); border-radius:12px; box-shadow:0 8px 24px rgba(37,99,235,.18); }
       .skw-self-top { display:flex; align-items:center; gap:6px; width:100%; }
-      .skw-self-title { font-weight:650; font-size:12.5px; line-height:1.3; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+      .skw-self-title { font-weight:650; font-size:12.5px; line-height:1.3; overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
       .skw-self-sub { margin-left:21px; font-size:10.5px; color:var(--dsw-alias-label-secondary,#6b7280); }
 
       .skw-node { position:absolute; display:flex; align-items:flex-start; gap:6px; padding:5px 13px 5px 7px; background:var(--dsw-alias-bg-layer-1,#fff); border:1px solid var(--dsw-alias-border-l2,#d4d8e0); border-radius:9px; box-shadow:0 1px 3px rgba(16,24,40,.05); cursor:pointer; transition:border-color .15s, box-shadow .15s; }
@@ -746,7 +751,7 @@ window.__ModuleLoader__.load({
       .skw-edit input, .skw-edit select, .skw-edit textarea { border:1px solid var(--dsw-alias-border-l1,#e6e7eb); border-radius:7px; padding:5px 8px; background:var(--dsw-alias-bg-layer-1,#fff); color:inherit; font:inherit; font-size:12.5px; outline:none; width:100%; }
       .skw-edit textarea { min-height:66px; resize:vertical; }
 
-      .skw-list { padding:6px 10px 12px; max-height:340px; overflow:auto; }
+      .skw-list { padding:6px 10px 12px; max-height:420px; overflow:auto; }
       .skw-sect { display:flex; align-items:baseline; gap:8px; margin:8px 0 4px; padding-bottom:4px; border-bottom:1px solid var(--dsw-alias-border-l1,#e6e7eb); font-size:11px; font-weight:650; color:var(--dsw-alias-label-secondary,#6b7280); }
       .skw-sect:first-child { margin-top:0; }
       .skw-sect-x { margin-left:auto; font-weight:500; }
@@ -759,30 +764,99 @@ window.__ModuleLoader__.load({
       .skw-terms { color:var(--dsw-alias-label-secondary,#6b7280); font-size:11px; border-bottom:1px dashed var(--dsw-alias-border-l1,#e6e7eb); padding-bottom:5px; margin-bottom:4px; }
     `;
 
-    /** 图上六个坑位：按权重依次坐进去，角度避开中心卡的左右两侧。 */
-    const SLOTS = [
-      { deg: 150, r: 145 },
-      { deg: 30, r: 145 },
-      { deg: 90, r: 152 },
-      { deg: 270, r: 152 },
-      { deg: 205, r: 160 },
-      { deg: 335, r: 160 }
-    ];
-    const DESIGN_W = 408;
-    const DESIGN_H = 440;
-    const MAX_NODES = 6;
-
     const KIND_CHAR = { task: '任', decision: '决', pitfall: '坑', design: '设' };
     const KIND_COLOR = { task: '#94a3b8', decision: '#7c3aed', pitfall: '#f97316', design: '#0ea5e9' };
     const STATUS_COLOR = {
       backlog: '#9aa1ad', todo: '#9aa1ad', in_progress: '#2563eb',
       in_review: '#7c3aed', done: '#16a34a', blocked: '#dc2626'
     };
-    const nodeSize = index => ({
-      w: Math.round(132 - index * 7.2),
-      h: Math.round(52 - index * 2.8)
-    });
-    const nodeFont = index => (index < 3 ? 11.5 : index < 5 ? 10.5 : 10);
+
+    /** 卡片大小跟着权重走：越像越显眼。 */
+    const nodeCard = w => {
+      const weight = Number.isFinite(w) ? w : 0.5;
+      return {
+        w: Math.round(88 + 58 * weight),
+        h: Math.round(34 + 24 * weight)
+      };
+    };
+    const nodeFont = w => (w > 0.72 ? 11 : w > 0.45 ? 10.5 : 10);
+
+    /**
+     * 两个坐标算位置：角度按名次均分，半径跟「不像」成正比（越强越靠里），
+     * 然后解矩形重叠。不用固定坑位，所以 12 条也能画满。
+     */
+    function placeNodes(items, W, H, centerBox) {
+      const cx = W / 2;
+      const cy = H / 2;
+      const n = items.length;
+      if (n === 0) return items;
+
+      const counts = n <= 4 ? [n] : n <= 8 ? [4, n - 4] : [4, 4, n - 8];
+      const bands = [[], [], []];
+      let at = 0;
+      counts.forEach((count, band) => {
+        for (let i = 0; i < count && at < n; i += 1, at += 1) bands[band].push(items[at]);
+      });
+
+      const maxW = Math.max(...items.map(it => it.w));
+      const maxH = Math.max(...items.map(it => it.h));
+      const rx = Math.max(60, W / 2 - maxW / 2 - 8);
+      const ry = Math.max(50, H / 2 - maxH / 2 - 6);
+      const t = [0.6, 0.85, 1.0];
+
+      bands.forEach((band, bi) => {
+        const count = band.length;
+        if (count === 0) return;
+        const phase = -Math.PI / 2 + bi * 0.42;
+        band.forEach((it, i) => {
+          const angle = phase + (i * 2 * Math.PI) / count;
+          it.x = cx + t[bi] * rx * Math.cos(angle);
+          it.y = cy + t[bi] * ry * Math.sin(angle);
+        });
+      });
+
+      const clamp = () => {
+        for (const it of items) {
+          it.x = Math.min(W - it.w / 2 - 4, Math.max(it.w / 2 + 4, it.x));
+          it.y = Math.min(H - it.h / 2 - 4, Math.max(it.h / 2 + 4, it.y));
+        }
+      };
+
+      const pushOut = (a, b) => {
+        const overlapX = (a.w + b.w) / 2 + 8 - Math.abs(b.x - a.x);
+        const overlapY = (a.h + b.h) / 2 + 8 - Math.abs(b.y - a.y);
+        if (overlapX <= 0 || overlapY <= 0) return;
+        if (overlapX < overlapY) {
+          const dir = b.x >= a.x ? 1 : -1;
+          const push = (overlapX / 2) * dir;
+          a.x -= push; b.x += push;
+        } else {
+          const dir = b.y >= a.y ? 1 : -1;
+          const push = (overlapY / 2) * dir;
+          a.y -= push; b.y += push;
+        }
+      };
+
+      for (let step = 0; step < 140; step += 1) {
+        for (let i = 0; i < items.length; i += 1) {
+          for (let j = i + 1; j < items.length; j += 1) pushOut(items[i], items[j]);
+        }
+        if (centerBox) {
+          for (const it of items) {
+            const dx = it.x - cx;
+            const dy = it.y - cy;
+            const needX = (it.w + centerBox.w) / 2 + 12;
+            const needY = (it.h + centerBox.h) / 2 + 12;
+            if (Math.abs(dx) < needX && Math.abs(dy) < needY) {
+              if (needX - Math.abs(dx) < needY - Math.abs(dy)) it.x = cx + Math.sign(dx || 1) * needX;
+              else it.y = cy + Math.sign(dy || 1) * needY;
+            }
+          }
+        }
+        clamp();
+      }
+      return items;
+    }
 
     /** 工作区数据所有轮共一份；只有最新一轮负责渲染。 */
     const wsStore = {
@@ -848,6 +922,15 @@ window.__ModuleLoader__.load({
       return latest === undefined || seq >= latest;
     }
 
+    /** 中间放「正在做的事」：有进行中的就用它，否则用本轮刚改的；都没有就留空。 */
+    function pickCenter(nodes) {
+      if (!nodes.length) return null;
+      const sorted = nodes.slice().sort((a, b) => b.w - a.w);
+      return sorted.find(node => node.status === 'in_progress')
+        || sorted.find(node => node.changed)
+        || null;
+    }
+
     /** 一轮结束时挂在动作行上面的工作区。 */
     function TurnWorkspaceTail(props) {
       const sessionId = props && props.sessionId ? props.sessionId : '';
@@ -858,7 +941,7 @@ window.__ModuleLoader__.load({
       const [selected, setSelected] = useState(null);
       const [editing, setEditing] = useState(null);
       const [saving, setSaving] = useState(false);
-      const [size, setSize] = useState({ w: 560, h: 340 });
+      const [size, setSize] = useState({ w: 640, h: 420 });
       const canvasRef = useRef(null);
 
       const data = store.data;
@@ -970,57 +1053,55 @@ window.__ModuleLoader__.load({
       const focus = nodes.find(node => node.id === selected) || null;
 
       const graph = () => {
-        const shown = nodes.slice(0, MAX_NODES);
-        const restCount = nodes.length - shown.length;
-        const scale = Math.max(0.62, Math.min(1.6, Math.min(size.w / DESIGN_W, size.h / DESIGN_H)));
+        const center = pickCenter(nodes);
+        const others = center ? nodes.filter(node => node.id !== center.id) : nodes;
+        const sorted = others.slice().sort((a, b) => b.w - a.w);
+        const centerW = Math.min(230, Math.max(150, size.w * 0.26));
+        const centerH = 62;
+        const items = sorted.map(node => {
+          const dim = nodeCard(node.w);
+          return { node, w: dim.w, h: dim.h, x: 0, y: 0 };
+        });
+        placeNodes(items, size.w, size.h, center ? { w: centerW, h: centerH } : null);
         const cx = size.w / 2;
         const cy = size.h / 2;
-        const selfW = Math.min(230, Math.max(150, size.w * 0.32));
-        const selfH = 58;
-        const placed = shown.map((node, index) => {
-          const slot = SLOTS[Math.min(index, SLOTS.length - 1)];
-          const rad = (slot.deg * Math.PI) / 180;
-          const dim = nodeSize(index);
-          return {
-            node, index, w: dim.w, h: dim.h,
-            x: cx + slot.r * scale * Math.cos(rad),
-            y: cy - slot.r * scale * Math.sin(rad)
-          };
-        });
+
         return h('div', { className: 'skw-canvas', ref: canvasRef },
-          h('svg', null, placed.map(box => h('line', {
-            key: 'l' + box.node.id,
-            x1: cx, y1: cy, x2: box.x, y2: box.y,
-            stroke: box.node.changed ? '#2563eb' : '#cbd3e0',
-            strokeWidth: (0.8 + box.node.w * 1.4).toFixed(2),
-            strokeOpacity: (0.3 + box.node.w * 0.6).toFixed(2)
-          }))),
-          h('div', {
+          h('svg', null, center ? items.map(it => h('line', {
+            key: 'l' + it.node.id,
+            x1: cx, y1: cy, x2: it.x, y2: it.y,
+            stroke: it.node.changed ? '#2563eb' : '#cbd3e0',
+            strokeWidth: (0.7 + it.node.w * 1.3).toFixed(2),
+            strokeOpacity: (0.25 + it.node.w * 0.55).toFixed(2)
+          })) : null),
+          center ? h('div', {
             className: 'skw-self',
-            style: { left: cx - selfW / 2, top: cy - selfH / 2, width: selfW, height: selfH }
+            style: { left: cx - centerW / 2, top: cy - centerH / 2, width: centerW, height: centerH },
+            title: center.title,
+            onClick: () => setSelected(center.id === selected ? null : center.id)
           },
             h('div', { className: 'skw-self-top' },
-              h('span', { className: 'skw-kb', style: { background: '#2563eb' } }, '话'),
-              h('span', { className: 'skw-self-title', title: (data && data.topic) || '' }, (data && data.topic) || '本会话')
+              h('span', { className: 'skw-kb', style: { background: '#2563eb' } }, '做'),
+              h('span', { className: 'skw-self-title' }, center.title)
             ),
-            h('div', { className: 'skw-self-sub' }, nodes.length + ' 条相关 · 本会话')
-          ),
-          placed.map(box => h('div', {
-            key: box.node.id,
-            className: 'skw-node' + (selected === box.node.id ? ' sel' : ''),
+            h('div', { className: 'skw-self-sub' },
+              (center.status === 'in_progress' ? '正在做' : '最相关') + ' · ' + center.statusLabel)
+          ) : null,
+          items.map(it => h('div', {
+            key: it.node.id,
+            className: 'skw-node' + (selected === it.node.id ? ' sel' : ''),
             style: {
-              left: box.x - box.w / 2, top: box.y - box.h / 2,
-              width: box.w, height: box.h,
-              borderRadius: box.index < 3 ? 10 : 8
+              left: it.x - it.w / 2, top: it.y - it.h / 2,
+              width: it.w, height: it.h,
+              borderRadius: it.node.w > 0.72 ? 10 : 8
             },
-            title: box.node.title,
-            onClick: () => setSelected(box.node.id === selected ? null : box.node.id)
+            title: it.node.title,
+            onClick: () => setSelected(it.node.id === selected ? null : it.node.id)
           },
-            h('span', { className: 'skw-kb', style: { background: KIND_COLOR[box.node.kind] || '#94a3b8' } }, KIND_CHAR[box.node.kind] || '卡'),
-            h('span', { className: 'tx', style: { fontSize: nodeFont(box.index) } }, box.node.title),
-            h('span', { className: 'skw-dot', style: { background: STATUS_COLOR[box.node.status] || '#9aa1ad' } })
-          )),
-          restCount > 0 ? h('div', { className: 'skw-more' }, '＋ ' + restCount + ' 条在列表里') : null
+            h('span', { className: 'skw-kb', style: { background: KIND_COLOR[it.node.kind] || '#94a3b8' } }, KIND_CHAR[it.node.kind] || '卡'),
+            h('span', { className: 'tx', style: { fontSize: nodeFont(it.node.w) } }, it.node.title),
+            h('span', { className: 'skw-dot', style: { background: STATUS_COLOR[it.node.status] || '#9aa1ad' } })
+          ))
         );
       };
 
@@ -1047,7 +1128,7 @@ window.__ModuleLoader__.load({
           : changes.map(row),
         h('div', { className: 'skw-sect' }, h('span', null, '相关条目'), h('span', { className: 'skw-sect-x' }, nodes.length ? nodes.length + ' 条' : null)),
         h('div', { className: 'skw-terms' },
-          '话题：' + (((data && data.terms) && data.terms.length) ? data.terms.join(' · ') : '（没有命中词）')),
+          '话题：' + (((data && data.topic) && data.topic) ? data.topic : '（没有命中词）')),
         nodes.length === 0
           ? h('div', { className: 'skw-empty' }, '看板上还没有和这段对话相关的条目。')
           : nodes.map(row)
@@ -1116,24 +1197,35 @@ window.__ModuleLoader__.load({
 
       return h('div', { className: 'skw-tail' },
         h('style', null, WS_CSS),
-        h('button', {
-          type: 'button',
-          className: 'skw-tail-head' + (store.open ? ' on' : ''),
-          onClick: toggle,
-          title: store.open ? '收起工作区' : '展开工作区'
-        },
-          h('span', { className: 'ch' }, store.open ? '▾' : '▸'),
-          h('span', null, '工作区'),
-          store.loading && !data
-            ? h('span', null, '…')
-            : nodes.length
-              ? h('span', { className: 'n' }, nodes.length + ' 条')
-              : null,
-          changes.length ? h('span', null, '· 本轮改了 ' + changes.length) : null
+        h('div', { className: 'skw-head' },
+          h('button', {
+            type: 'button',
+            className: 'skw-head-main' + (store.open ? ' on' : ''),
+            onClick: toggle,
+            title: store.open ? '收起工作区' : '展开工作区'
+          },
+            h('span', { className: 'ch' }, store.open ? '▾' : '▸'),
+            h('span', null, '工作区'),
+            store.loading && !data
+              ? h('span', null, '…')
+              : nodes.length
+                ? h('span', { className: 'n' }, nodes.length + ' 条')
+                : null,
+            changes.length ? h('span', null, '· 本轮改了 ' + changes.length) : null
+          ),
+          h('span', { className: 'skw-grow' }),
+          h('button', {
+            type: 'button',
+            className: 'skw-switch' + (store.open ? ' on' : ''),
+            onClick: toggle,
+            title: store.open ? '关：收起工作区' : '开：展开工作区',
+            'aria-label': store.open ? '关' : '开'
+          }, h('span', { className: 'knob' }))
         ),
         !store.open ? null : h('div', { className: 'skw-box' },
           h('div', { className: 'skw-box-bar' },
-            h('span', { className: 'skw-topic', title: (data && data.topic) || '' }, (data && data.topic) || '本会话'),
+            h('span', { className: 'skw-hint' },
+              changes.length ? '本轮改了 ' + changes.length + ' 条，共 ' + nodes.length + ' 条相关' : nodes.length + ' 条相关'),
             h('span', { className: 'skw-grow' }),
             h('div', { className: 'skw-seg' },
               h('button', { className: store.view === 'graph' ? 'on' : '', onClick: () => wsPatch({ view: 'graph' }) }, '图'),

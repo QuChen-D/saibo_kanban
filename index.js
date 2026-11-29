@@ -272,6 +272,25 @@ function recallTurn(ctx, store, args, settings) {
 }
 
 /**
+ * 运行时会往会话里塞「Time sampled while preparing turn N / Current working directory …」
+ * 这类上下文块。它们也是 user 角色消息，但不该拿来当话题。
+ */
+const RUNTIME_BLOCK = /\n?(?:##\s*Runtime context|Current working directory:|Current DSH file policy:|Time sampled while preparing turn)/i;
+
+function cleanUserText(text) {
+  let out = String(text || '').trim();
+  const cut = out.search(RUNTIME_BLOCK);
+  if (cut > 0) out = out.slice(0, cut);
+  return out.replace(/\s+/g, ' ').trim();
+}
+
+function isRuntimeOnly(text) {
+  const t = String(text || '').trim();
+  if (!t) return true;
+  return /^(?:##\s*Runtime context|Current working directory:|Current DSH file policy:|Time sampled while preparing turn)/i.test(t);
+}
+
+/**
  * 工作区：这个会话最近在聊什么 × 看板上有什么。
  * 查询用最近几条用户消息拼（不是只取最后一句），节点比单轮召回更稳，
  * 换一轮对话图不会整体重排。本轮改动直接算满权，排在最里圈。
@@ -284,7 +303,9 @@ export function workspaceView(ctx, store, turnState, args, settings) {
   for (let i = messages.length - 1; i >= 0 && users.length < 4; i -= 1) {
     const message = messages[i];
     if (!message || message.role !== 'user') continue;
-    const text = messageText(message);
+    const raw = messageText(message);
+    if (!raw || isRuntimeOnly(raw)) continue;
+    const text = cleanUserText(raw);
     if (text) users.push(text);
   }
   if (users.length === 0) {
