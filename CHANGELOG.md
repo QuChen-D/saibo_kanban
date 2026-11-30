@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.25
+
+- 0.8.24 的失败原因看不到：拿到 note 后立刻 loadWorkspace，把 error 字段又清成了空；而且 `store.error` 只在不显示图的时候渲染。现在改用独立字段 `note`，直接显示在工具条上（橙色小字），不再被后续刷新清掉。
+
 ## 0.8.24
 
 - 刷新中心卡失败时把原因说出来：返回值带 `reason`（`no-credentials-service` / `no-credential-record` / `empty-key` / `empty-response` / `exception:…`），面板上直接显示"中心卡用了本地摘要：<原因>"。之前失败是静默退回机械摘要，看不出卡在哪。

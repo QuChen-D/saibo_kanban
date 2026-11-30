@@ -1008,6 +1008,7 @@ window.__ModuleLoader__.load({
       loading: false,
       loadedAt: 0,
       view: 'graph',
+      note: '',
       open: true
     };
     const wsListeners = new Set();
@@ -1200,7 +1201,7 @@ window.__ModuleLoader__.load({
         api('workspace.summarize', { sessionId })
           .then(result => {
             const note = result && result.via === 'model' ? '' : '中心卡用了本地摘要：' + ((result && result.reason) || '未知原因');
-            wsPatch({ error: note });
+            wsPatch({ note });
             loadWorkspace(sessionId);
           })
           .catch(error => wsPatch({ error: error.message }))
@@ -1383,6 +1384,7 @@ window.__ModuleLoader__.load({
               onClick: () => refreshFocus()
             }, refreshing ? '…' : '⟳'),
             h('span', { className: 'skw-grow' }),
+            store.note ? h('span', { className: 'skw-hint', style: { color: 'var(--dsw-alias-state-warn-primary,#b45309)' } }, store.note) : null,
             changes.length ? h('span', { className: 'skw-hint' }, '本轮改了 ' + changes.length) : null,
             h('button', {
               type: 'button',
