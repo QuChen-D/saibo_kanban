@@ -1200,7 +1200,7 @@ window.__ModuleLoader__.load({
         api('workspace.summarize', { sessionId })
           .then(() => {
             wsPatch({ error: '' });
-            setTimeout(() => loadWorkspace(sessionId), 1200);
+            loadWorkspace(sessionId);
           })
           .catch(error => wsPatch({ error: error.message }))
           .finally(() => setRefreshing(false));
@@ -1375,7 +1375,12 @@ window.__ModuleLoader__.load({
               h('button', { className: store.view === 'graph' ? 'on' : '', onClick: () => wsPatch({ view: 'graph' }) }, '图'),
               h('button', { className: store.view === 'list' ? 'on' : '', onClick: () => wsPatch({ view: 'list' }) }, '列')
             ),
-            h('button', { className: 'skw-icon', title: '刷新中心卡（后台重新总结一次）', onClick: () => refreshFocus() }, '⟳'),
+            h('button', {
+              className: 'skw-icon',
+              disabled: refreshing,
+              title: refreshing ? '整理中…' : '刷新中心卡：按关联卡片重新排一次（不调模型）',
+              onClick: () => refreshFocus()
+            }, refreshing ? '…' : '⟳'),
             h('span', { className: 'skw-grow' }),
             changes.length ? h('span', { className: 'skw-hint' }, '本轮改了 ' + changes.length) : null,
             h('button', {

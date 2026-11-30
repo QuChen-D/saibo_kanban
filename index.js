@@ -158,7 +158,7 @@ function dispatch(ctx, store, settings, turnState, method, args) {
       return closeWorkspace(ctx, store, turnState, args, settings);
     }
     case 'workspace.summarize': {
-      return summarizeWorkspace(ctx, args);
+      return summarizeWorkspace(ctx, store, turnState, args, settings);
     }
     case 'drafts.list': {
       return { drafts: listDrafts(store.dataDir) };
@@ -558,31 +558,44 @@ function renderDoc({ title, view, related, changed }) {
  *   shelve → 存成一篇 md 文档，不进看板
  */
 /**
- * 刷新中心卡：不往对话里塞用户消息，交给宿主侧的 agent 队列跑一次后台整理。
- * followup 会唤醒一次回合，inject 只排队——两个都试，优先 followup。
+ * 刷新中心卡：不调模型、不经对话通道，直接从"这个工作区的关联卡片"里按时间排出来拼一段。
+ * 之前走 agent.followup 会以用户消息的形式漏到对话里，那条路封掉了。
  */
-export function summarizeWorkspace(ctx, args) {
+export function summarizeWorkspace(ctx, store, turnState, args, settings) {
   const sessionId = typeof args.sessionId === 'string' ? args.sessionId : '';
   if (!sessionId) throw new BoardError('NO_SESSION', '缺少会话 id');
-  const agents = ctx.get('agents');
-  const agent = agents && typeof agents.get === 'function' ? agents.get(sessionId) : null;
-  if (!agent) throw new BoardError('NO_AGENT', '这个会话现在没有活动的 agent，等这一轮回复完再试');
-  const instruction = '【后台整理】把这轮对话整理成工作区中心：调用 board_focus。标题一句话，说明按做什么、为什么、谁来做、什么时候、在哪、怎么做讲清楚，用人话，别列字段。只调工具，不用回复用户。';
-  const message = {
-    role: 'user',
-    id: 'sum-' + Date.now().toString(36),
-    content: [{ type: 'text', text: instruction }],
-    source: { kind: 'user' }
-  };
-  if (typeof agent.followup === 'function') {
-    agent.followup(message);
-    return { ok: true, channel: 'followup' };
+  const view = workspaceView(ctx, store, turnState, { sessionId }, settings || {});
+  const nodes = (view.nodes || []).slice().sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
+  const lines = [];
+  if (view.topic) lines.push('在聊：' + view.topic);
+  if (nodes.length === 0) {
+    lines.push('看板上还没有和这段相关的条目。');
+  } else {
+    lines.push('相关 ' + nodes.length + ' 条，按时间从新到旧：');
+    for (const node of nodes.slice(0, 8)) {
+      const when = String(node.updatedAt || '').slice(0, 10);
+      lines.push('- ' + node.title + '（' + node.statusLabel + (node.scope ? ' · ' + node.scope : '') + (when ? ' · ' + when : '') + '）');
+    }
+    if (nodes.length > 8) lines.push('…另有 ' + (nodes.length - 8) + ' 条');
   }
-  if (typeof agent.inject === 'function') {
-    agent.inject(message);
-    return { ok: true, channel: 'inject' };
+  const summary = lines.join('\n');
+  const existing = workspaceForSession(store.dataDir, sessionId);
+  const now = new Date().toISOString();
+  if (existing) {
+    writeDocFile(store.dataDir, existing.docId || ('d-' + Date.now().toString(36)), ('# ' + existing.title + '\n\n> 草稿 · ' + now + '\n\n' + summary + '\n'));
+    appendWorkspace(store.dataDir, { ...existing, summary, updatedAt: now, rev: (existing.rev || 1) + 1 });
+    return { ok: true, id: existing.id, title: existing.title, summary };
   }
-  throw new BoardError('NO_CHANNEL', '这个 agent 没有可用的消息通道');
+  const id = newWorkspaceId();
+  const docId = 'd-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  const title = (view.topic || '未命名工作区').slice(0, 60);
+  writeDocFile(store.dataDir, docId, ('# ' + title + '\n\n> 草稿 · ' + now + '\n\n' + summary + '\n'));
+  appendDocIndex(store.dataDir, { v: 1, id: docId, title, sessionId, time: now, bytes: summary.length, state: 'draft', note: '工作区草稿' });
+  appendWorkspace(store.dataDir, {
+    v: 1, id, title, summary, state: 'draft', sessions: [sessionId], docId, rev: 1,
+    createdAt: now, updatedAt: now
+  });
+  return { ok: true, id, title, summary };
 }
 
 export function closeWorkspace(ctx, store, turnState, args, settings) {
