@@ -8,7 +8,7 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 import { Store } from '../store.js';
 import { normalizeKinds } from '../core.js';
-import { workspaceView } from '../index.js';
+import { workspaceView, closeWorkspace, listDocs, getDoc, saveDocBody } from '../index.js';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'saibo-kanban-ws-'));
 const kinds = normalizeKinds(['task', 'decision', 'pitfall', 'design']);
@@ -131,6 +131,41 @@ await ok('没有会话消息时返回空工作区', () => {
   };
   const out = workspaceView(empty, store, new Map(), { sessionId: 's2' }, {});
   assert.deepEqual(out.nodes, []);
+});
+
+await ok('搁置：存成一篇 md 文档', () => {
+  const out = closeWorkspace(ctx, store, turnState, { sessionId: 's1', mode: 'shelve' }, {});
+  assert.equal(out.mode, 'shelve');
+  assert.match(out.doc.id, /^d-[a-z0-9]+$/);
+  const list = listDocs(store.dataDir);
+  assert.ok(list.some(doc => doc.id === out.doc.id), '索引里要有这篇');
+  const doc = getDoc(store.dataDir, out.doc.id);
+  assert.ok(doc.body.startsWith('# '), 'md 以标题开头');
+  assert.ok(doc.body.includes('## 相关的看板条目'));
+  assert.ok(doc.body.includes('搁置'), '要写明这是搁置');
+});
+
+await ok('文档能改、能落盘', () => {
+  const first = listDocs(store.dataDir)[0];
+  saveDocBody(store.dataDir, first.id, '# 改过的标题\n\n正文改过了');
+  const doc = getDoc(store.dataDir, first.id);
+  assert.equal(doc.title, '改过的标题');
+  assert.ok(doc.body.includes('正文改过了'));
+});
+
+await ok('完结：写一条已完成记录，正文带关联', () => {
+  const out = closeWorkspace(ctx, store, turnState, { sessionId: 's1', mode: 'done' }, {});
+  assert.equal(out.mode, 'done');
+  assert.equal(out.item.status, 'done');
+  const stored = store.get(out.item.id);
+  assert.ok(stored.body.includes('关联：'), '正文要有关联');
+  assert.ok(JSON.parse(JSON.stringify(out)) !== null, '必须能序列化');
+});
+
+await ok('转待办：写一条待办记录', () => {
+  const out = closeWorkspace(ctx, store, turnState, { sessionId: 's1', mode: 'todo' }, {});
+  assert.equal(out.mode, 'todo');
+  assert.equal(out.item.status, 'todo');
 });
 
 console.log(passed + ' 项通过 · 数据目录 ' + dir);

@@ -139,6 +139,18 @@ window.__ModuleLoader__.load({
       .sk-dialog input[type=file] { font:inherit; font-size:12.5px; }
       .sk-kv { display:flex; gap:12px; flex-wrap:wrap; font-size:12.5px; }
       .sk-kv b { font-weight:650; }
+      .sk-docs { display:flex; gap:14px; height:calc(100vh - 220px); min-height:320px; }
+      .sk-doclist { width:280px; flex:none; overflow:auto; border:1px solid var(--dsw-alias-border-l1,#e6e7eb); border-radius:10px; background:var(--dsw-alias-bg-layer-1,#fff); padding:6px; }
+      .sk-docrow { padding:8px 10px; border-radius:8px; cursor:pointer; }
+      .sk-docrow:hover { background:var(--dsw-alias-bg-layer-2,#f5f7fb); }
+      .sk-docrow.on { background:rgba(37,99,235,.09); }
+      .sk-doc-t { font-size:13px; font-weight:600; line-height:1.4; overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
+      .sk-doc-m { margin-top:3px; font-size:11px; color:var(--dsw-alias-label-secondary,#6b7280); }
+      .sk-docmain { flex:1; min-width:0; display:flex; flex-direction:column; border:1px solid var(--dsw-alias-border-l1,#e6e7eb); border-radius:10px; background:var(--dsw-alias-bg-layer-1,#fff); overflow:hidden; }
+      .sk-docbar { display:flex; align-items:center; gap:8px; padding:8px 10px; border-bottom:1px solid var(--dsw-alias-border-l1,#e6e7eb); }
+      .sk-docid { font-family:ui-monospace,Consolas,monospace; font-size:11.5px; color:var(--dsw-alias-label-secondary,#6b7280); }
+      .sk-docstate { font-size:11px; color:var(--dsw-alias-label-secondary,#6b7280); }
+      .sk-docedit { flex:1; min-height:0; width:100%; border:0; outline:none; resize:none; padding:12px 14px; font:400 13px/1.7 ui-monospace,Consolas,"Microsoft YaHei",monospace; background:transparent; color:inherit; }
     `;
 
     function Panel() {
@@ -165,8 +177,42 @@ window.__ModuleLoader__.load({
       const [impBusy, setImpBusy] = useState(false);
       const [impError, setImpError] = useState('');
       const [del, setDel] = useState(null);
+      const [docs, setDocs] = useState([]);
+      const [docSel, setDocSel] = useState('');
+      const [docBody, setDocBody] = useState('');
+      const [docDirty, setDocDirty] = useState(false);
+      const [docBusy, setDocBusy] = useState(false);
+      const [docTick, setDocTick] = useState(0);
       const fileRef = useRef(null);
       const toastTimer = useRef(null);
+
+      useEffect(() => {
+        if (view !== 'docs') return undefined;
+        let alive = true;
+        api('docs.list')
+          .then(result => { if (alive) setDocs(result.docs || []); })
+          .catch(() => { if (alive) setDocs([]); });
+        return () => { alive = false; };
+      }, [view, docTick]);
+
+      const openDoc = useCallback(id => {
+        api('docs.get', { id })
+          .then(doc => {
+            setDocSel(id);
+            setDocBody(doc.body || '');
+            setDocDirty(false);
+          })
+          .catch(error => say(error.message));
+      }, [say]);
+
+      const saveDoc = useCallback(() => {
+        if (!docSel || docBusy) return;
+        setDocBusy(true);
+        api('docs.save', { id: docSel, body: docBody })
+          .then(() => { setDocDirty(false); setDocTick(v => v + 1); say('已保存'); })
+          .catch(error => say(error.message))
+          .finally(() => setDocBusy(false));
+      }, [docSel, docBody, docBusy, say]);
 
       const say = useCallback(msg => {
         setToast(msg);
@@ -258,10 +304,10 @@ window.__ModuleLoader__.load({
       const head = h('div', { className: 'sk-head' },
         h('span', { className: 'sk-title' }, '看板'),
         h('div', { className: 'sk-tabs' },
-          ['inbox', 'board', 'table'].map(v => h('button', {
+          ['inbox', 'docs', 'board', 'table'].map(v => h('button', {
             key: v, className: 'sk-tab' + (view === v ? ' on' : ''),
             onClick: () => setView(v)
-          }, v === 'inbox' ? '收件箱' : v === 'board' ? '看板' : '表格'))
+          }, v === 'inbox' ? '收件箱' : v === 'docs' ? '文档' : v === 'board' ? '看板' : '表格'))
         ),
         h('input', {
           className: 'sk-search', placeholder: '搜索标题 / 编号 / 范围',
@@ -351,7 +397,45 @@ window.__ModuleLoader__.load({
       }, sort.key === key ? (sort.dir === 'asc' ? '▲' : '▼') : '⇅');
 
       let content = null;
-      if (view === 'table') {
+      if (view === 'docs') {
+        content = h('div', { className: 'sk-docs' },
+          h('div', { className: 'sk-doclist' },
+            docs.length === 0
+              ? h('div', { className: 'sk-empty' }, '还没有文档。\n在每轮回复末尾的工作区里点「搁置」，这段就会存成一篇 md。')
+              : docs.map(doc => h('div', {
+                key: doc.id,
+                className: 'sk-docrow' + (docSel === doc.id ? ' on' : ''),
+                onClick: () => openDoc(doc.id)
+              },
+                h('div', { className: 'sk-doc-t' }, doc.title || doc.id),
+                h('div', { className: 'sk-doc-m' },
+                  (doc.time ? new Date(doc.time).toLocaleString() : '') + ' · ' + (doc.bytes || 0) + ' 字节')
+              ))
+          ),
+          h('div', { className: 'sk-docmain' },
+            docSel
+              ? h('div', { className: 'sk-docbar' },
+                h('span', { className: 'sk-docid' }, docSel),
+                h('span', { className: 'sk-docstate' }, docDirty ? '未保存' : '已保存'),
+                h('span', { style: { flex: 1 } }),
+                h('button', {
+                  className: 'sk-btn primary',
+                  disabled: docBusy || !docDirty,
+                  onClick: saveDoc
+                }, docBusy ? '保存中…' : '保存')
+              )
+              : null,
+            docSel
+              ? h('textarea', {
+                className: 'sk-docedit',
+                value: docBody,
+                spellCheck: false,
+                onChange: event => { setDocBody(event.target.value); setDocDirty(true); }
+              })
+              : h('div', { className: 'sk-empty' }, '左边选一篇')
+          )
+        );
+      } else if (view === 'table') {
         const rows = [];
         for (const group of groups) {
           if (groupBy) rows.push({ group });
@@ -703,7 +787,7 @@ window.__ModuleLoader__.load({
       .skw-switch.on { background:var(--dsw-alias-brand-primary,#2563eb); border-color:var(--dsw-alias-brand-primary,#2563eb); }
       .skw-switch.on .knob { left:16px; }
 
-      .skw-box { margin-top:6px; border:1px solid var(--dsw-alias-border-l1,#e6e7eb); border-radius:11px; background:var(--dsw-alias-bg-layer-1,#fff); overflow:hidden; display:flex; flex-direction:column; }
+      .skw-box { position:relative; margin-top:6px; border:1px solid var(--dsw-alias-border-l1,#e6e7eb); border-radius:11px; background:var(--dsw-alias-bg-layer-1,#fff); overflow:hidden; display:flex; flex-direction:column; }
       .skw-box-bar { display:flex; align-items:center; gap:8px; padding:6px 10px; border-bottom:1px solid var(--dsw-alias-border-l1,#e6e7eb); }
       .skw-hint { font-size:11px; color:var(--dsw-alias-label-secondary,#6b7280); }
       .skw-seg { display:inline-flex; border:1px solid var(--dsw-alias-border-l1,#e6e7eb); border-radius:7px; overflow:hidden; }
@@ -757,6 +841,16 @@ window.__ModuleLoader__.load({
       .skw-row-s { color:var(--dsw-alias-label-secondary,#6b7280); font-size:11px; margin-top:2px; }
       .skw-empty { padding:20px 12px; text-align:center; color:var(--dsw-alias-label-secondary,#6b7280); font-size:12px; line-height:1.6; white-space:pre-line; }
       .skw-terms { color:var(--dsw-alias-label-secondary,#6b7280); font-size:11px; border-bottom:1px dashed var(--dsw-alias-border-l1,#e6e7eb); padding-bottom:5px; margin-bottom:4px; }
+
+      .skw-actions { position:absolute; right:10px; bottom:10px; display:flex; align-items:center; gap:6px; z-index:3; }
+      .skw-act { border:1px solid var(--dsw-alias-border-l1,#e6e7eb); background:var(--dsw-alias-bg-layer-1,#fff); color:inherit; border-radius:8px; padding:4px 12px; font:inherit; font-size:12px; cursor:pointer; box-shadow:0 2px 8px rgba(16,24,40,.08); }
+      .skw-act:hover { border-color:var(--dsw-alias-border-l2,#c9ccd3); }
+      .skw-act.primary { background:var(--dsw-alias-brand-primary,#2563eb); border-color:var(--dsw-alias-brand-primary,#2563eb); color:#fff; }
+      .skw-act:disabled { opacity:.6; cursor:default; }
+      .skw-menu { position:absolute; right:0; bottom:34px; display:flex; flex-direction:column; min-width:118px; background:var(--dsw-alias-bg-overlay,#fff); border:1px solid var(--dsw-alias-border-l1,#e6e7eb); border-radius:9px; box-shadow:0 10px 26px rgba(16,24,40,.16); overflow:hidden; }
+      .skw-menu button { border:0; background:transparent; color:inherit; font:inherit; font-size:12px; text-align:left; padding:7px 12px; cursor:pointer; white-space:nowrap; }
+      .skw-menu button:hover { background:var(--dsw-alias-bg-layer-2,#f3f4f6); }
+      .skw-done { position:absolute; right:10px; bottom:10px; font-size:11.5px; color:var(--dsw-alias-label-secondary,#6b7280); }
     `;
 
     const KIND_CHAR = { task: '任', decision: '决', pitfall: '坑', design: '设' };
@@ -937,6 +1031,9 @@ window.__ModuleLoader__.load({
       const [selected, setSelected] = useState(null);
       const [editing, setEditing] = useState(null);
       const [saving, setSaving] = useState(false);
+      const [closeMenu, setCloseMenu] = useState(false);
+      const [closing, setClosing] = useState(false);
+      const [closed, setClosed] = useState(null);
       const [size, setSize] = useState({ w: 640, h: 420 });
       const canvasRef = useRef(null);
 
@@ -1043,6 +1140,16 @@ window.__ModuleLoader__.load({
         if (!node || !node.id) return;
         api('delete', { id: node.id }).then(() => dropNode(node.id)).catch(() => {});
       }, [dropNode]);
+
+      const finishWorkspace = useCallback(mode => {
+        if (closing || closed) return;
+        setClosing(true);
+        setCloseMenu(false);
+        api('workspace.close', { sessionId, mode })
+          .then(result => setClosed(result))
+          .catch(() => {})
+          .finally(() => setClosing(false));
+      }, [sessionId, closing, closed]);
 
       if (!isLatest) return null;
       if (store.error && !data) return null;
@@ -1219,7 +1326,32 @@ window.__ModuleLoader__.load({
             : !data
               ? h('div', { className: 'skw-empty' }, '读取中…')
               : h('div', { className: 'skw-body' }, store.view === 'graph' ? graph() : list())),
-          !store.open ? null : sheet()
+          !store.open ? null : sheet(),
+          !store.open ? null : (closed
+            ? h('div', { className: 'skw-done' },
+              closed.mode === 'shelve'
+                ? '已搁置 · ' + ((closed.doc && closed.doc.id) || '') + '（去「文档」看）'
+                : (closed.mode === 'todo' ? '已转待办 · ' : '已完结 · ') + ((closed.item && closed.item.id) || ''))
+            : h('div', { className: 'skw-actions' },
+              closeMenu ? h('div', { className: 'skw-menu' },
+                h('button', { type: 'button', onClick: () => finishWorkspace('done') }, '已完成'),
+                h('button', { type: 'button', onClick: () => finishWorkspace('todo') }, '转待办')
+              ) : null,
+              h('button', {
+                type: 'button',
+                className: 'skw-act primary',
+                disabled: closing,
+                title: '把这段收成一条看板记录',
+                onClick: () => setCloseMenu(value => !value)
+              }, closing ? '处理中…' : '完结'),
+              h('button', {
+                type: 'button',
+                className: 'skw-act',
+                disabled: closing,
+                title: '收成一篇文档，进「文档」列表',
+                onClick: () => finishWorkspace('shelve')
+              }, '搁置')
+            ))
         )
       );
     }

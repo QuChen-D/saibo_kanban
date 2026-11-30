@@ -6,6 +6,8 @@
  * 弹窗里展示本轮相关条目和 AI 本轮的看板改动（改动可回滚），不往用户消息里写任何东西。
  */
 import { Store, defaultDataDir } from './store.js';
+import fs from 'node:fs';
+import path from 'node:path';
 import { createTools } from './tools.js';
 import { normalizeKinds, BoardError, STATUSES, condenseBody } from './core.js';
 import { readXlsxBuffer } from './lib/xlsx.js';
@@ -151,6 +153,18 @@ function dispatch(ctx, store, settings, turnState, method, args) {
     }
     case 'workspace': {
       return workspaceView(ctx, store, turnState, args, settings);
+    }
+    case 'workspace.close': {
+      return closeWorkspace(ctx, store, turnState, args, settings);
+    }
+    case 'docs.list': {
+      return { docs: listDocs(store.dataDir) };
+    }
+    case 'docs.get': {
+      return getDoc(store.dataDir, args.id);
+    }
+    case 'docs.save': {
+      return saveDocBody(store.dataDir, args.id, args.body);
     }
     case 'recall.stats': {
       return recallStats(store.dataDir, Number.isFinite(args.days) ? args.days : 1);
@@ -384,6 +398,174 @@ export function workspaceView(ctx, store, turnState, args, settings) {
     threshold,
     stats: recallStats(store.dataDir, 1)
   };
+}
+
+/** 文档：一篇 md 一个文件，索引追加在 docs.jsonl（只追加，列表按 id 取最后一条）。 */
+function docsDir(dataDir) { return path.join(dataDir, 'docs'); }
+
+function docsIndexPath(dataDir) { return path.join(dataDir, 'docs.jsonl'); }
+
+export function listDocs(dataDir) {
+  const file = docsIndexPath(dataDir);
+  if (!fs.existsSync(file)) return [];
+  const byId = new Map();
+  for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
+    if (!line.trim()) continue;
+    try {
+      const entry = JSON.parse(line);
+      if (!entry || !entry.id) continue;
+      byId.set(entry.id, { ...(byId.get(entry.id) || {}), ...entry });
+    } catch { /* 坏行跳过 */ }
+  }
+  return [...byId.values()].sort((a, b) => String(b.time).localeCompare(String(a.time)));
+}
+
+function assertDocId(id) {
+  if (typeof id !== 'string' || !/^d-[a-z0-9]+$/.test(id)) throw new BoardError('BAD_DOC_ID', '文档 id 不对');
+  return id;
+}
+
+export function getDoc(dataDir, id) {
+  assertDocId(id);
+  const file = path.join(docsDir(dataDir), `${id}.md`);
+  if (!fs.existsSync(file)) throw new BoardError('NO_DOC', '找不到这篇文档');
+  const entry = listDocs(dataDir).find(doc => doc.id === id) || { id, title: id, time: '' };
+  return { ...entry, body: fs.readFileSync(file, 'utf8') };
+}
+
+function writeDocFile(dataDir, id, body) {
+  const dir = docsDir(dataDir);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, `${id}.md`), body, 'utf8');
+  return Buffer.byteLength(body, 'utf8');
+}
+
+function appendDocIndex(dataDir, entry) {
+  fs.appendFileSync(docsIndexPath(dataDir), JSON.stringify(entry) + '\n', 'utf8');
+}
+
+function firstLine(text) {
+  for (const raw of String(text || '').split('\n')) {
+    const line = raw.replace(/^#+\s*/, '').trim();
+    if (line) return line.slice(0, 80);
+  }
+  return '';
+}
+
+export function saveDocBody(dataDir, id, body) {
+  if (typeof body !== 'string') throw new BoardError('BAD_BODY', '正文必须是文本');
+  const doc = getDoc(dataDir, id);
+  const bytes = writeDocFile(dataDir, id, body);
+  const entry = {
+    v: 1,
+    id,
+    title: firstLine(body) || doc.title,
+    sessionId: doc.sessionId || '',
+    time: new Date().toISOString(),
+    bytes,
+    note: '编辑'
+  };
+  appendDocIndex(dataDir, entry);
+  return { id, title: entry.title, time: entry.time, bytes };
+}
+
+function pickScope(nodes) {
+  const counts = new Map();
+  for (const node of nodes) {
+    const scope = String(node.scope || '').trim();
+    if (!scope) continue;
+    counts.set(scope, (counts.get(scope) || 0) + 1);
+  }
+  let best = '';
+  let bestCount = 0;
+  for (const [scope, count] of counts) {
+    if (count > bestCount) { best = scope; bestCount = count; }
+  }
+  return best;
+}
+
+/** 完结写成的一条记录：标题是这段在做什么，正文带上关联和本轮改动。 */
+function renderRecord({ related, changed }) {
+  const lines = [];
+  const ids = related.slice(0, 10).map(node => node.id);
+  lines.push('关联：' + (ids.length ? ids.join('、') + (related.length > ids.length ? ` 等 ${related.length} 条` : '') : '无'));
+  lines.push(changed.length
+    ? '本轮改动：' + changed.map(node => node.title).join('；')
+    : '本轮没有改动看板。');
+  return lines.join('\n');
+}
+
+/** 搁置写成的文档：一篇 md，人可以直接打开改。 */
+function renderDoc({ title, view, related, changed }) {
+  const now = new Date();
+  const pad = value => String(value).padStart(2, '0');
+  const stamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
+  const lines = [];
+  lines.push(`# ${title}`);
+  lines.push('');
+  lines.push(`> 搁置 · ${stamp} · 来源会话 ${view.sessionId || '—'}`);
+  lines.push('');
+  lines.push('## 在聊什么');
+  lines.push('');
+  lines.push(view.topic || '—');
+  lines.push('');
+  lines.push('## 相关的看板条目');
+  lines.push('');
+  if (!related.length) lines.push('（无）');
+  for (const node of related) {
+    lines.push(`- ${node.title}（${node.statusLabel}${node.scope ? ' · ' + node.scope : ''} · ${node.id}）`);
+  }
+  lines.push('');
+  lines.push('## 本轮改动');
+  lines.push('');
+  if (!changed.length) lines.push('（无）');
+  for (const node of changed) lines.push(`- ${node.title}（${node.statusLabel} · ${node.id}）`);
+  lines.push('');
+  lines.push('## 下一步');
+  lines.push('');
+  lines.push('（待补）');
+  return lines.join('\n') + '\n';
+}
+
+/**
+ * 工作区收尾：
+ *   done   → 写一条「已完成」的看板记录
+ *   todo   → 写一条「待办」的看板记录
+ *   shelve → 存成一篇 md 文档，不进看板
+ */
+export function closeWorkspace(ctx, store, turnState, args, settings) {
+  const sessionId = typeof args.sessionId === 'string' ? args.sessionId : '';
+  const mode = args.mode === 'shelve' ? 'shelve' : args.mode === 'todo' ? 'todo' : 'done';
+  const view = workspaceView(ctx, store, turnState, { sessionId, messageId: args.messageId }, settings);
+  const topic = String(view.topic || '').trim() || '未命名工作区';
+  const title = topic.slice(0, 60);
+  const related = (view.nodes || []).filter(Boolean);
+  const changed = related.filter(node => node.changed);
+
+  if (mode === 'shelve') {
+    const id = `d-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+    const bytes = writeDocFile(store.dataDir, id, renderDoc({ title, view, related, changed }));
+    const entry = {
+      v: 1,
+      id,
+      title,
+      sessionId,
+      time: new Date().toISOString(),
+      bytes,
+      note: '搁置'
+    };
+    appendDocIndex(store.dataDir, entry);
+    return { mode, doc: entry };
+  }
+
+  const item = store.record({
+    title,
+    kind: 'task',
+    scope: pickScope(changed) || pickScope(related) || '',
+    body: renderRecord({ related, changed }),
+    status: mode === 'todo' ? 'todo' : 'done'
+  }, { by: 'human', note: mode === 'todo' ? '工作区收尾：转待办' : '工作区收尾：完结' });
+  return { mode, item: publicItem(item) };
 }
 
 /** 记录每轮起点、最后一条助手消息，轮末算改动。 */function trackTurn(store, turnState, session, event) {
