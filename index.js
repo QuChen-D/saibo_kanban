@@ -644,12 +644,16 @@ export async function summarizeWorkspace(ctx, store, turnState, args, settings) 
           }),
           signal: controller.signal
         }).finally(() => clearTimeout(timer));
-        const data = await response.json();
+
+        const raw = await response.text();
+        let data = null;
+        try { data = JSON.parse(raw); } catch { data = null; }
         const text = data && data.choices && data.choices[0] && data.choices[0].message
           ? String(data.choices[0].message.content || '').trim()
           : '';
         if (text) { summary = text; via = 'model'; reason = ''; }
-        else reason = reason || 'empty-response';
+        else if (!response.ok) reason = 'http' + response.status + ':' + raw.slice(0, 200);
+        else reason = 'shape:' + raw.slice(0, 200);
       }
     } catch (error) {
       summary = '';
