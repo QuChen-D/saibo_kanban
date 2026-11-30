@@ -1225,7 +1225,10 @@ window.__ModuleLoader__.load({
       const focus = nodes.find(node => node.id === selected) || null;
 
       const graph = () => {
-        const center = pickCenter(nodes);
+        const wsFocus = data && data.focus ? data.focus : null;
+        const center = wsFocus
+          ? { id: wsFocus.id, title: wsFocus.title, statusLabel: '草稿', status: 'draft', isFocus: true, summary: wsFocus.summary || '' }
+          : pickCenter(nodes);
         const others = center ? nodes.filter(node => node.id !== center.id) : nodes;
         const sorted = others.slice().sort((a, b) => b.w - a.w);
         const centerW = Math.min(230, Math.max(150, size.w * 0.26));
