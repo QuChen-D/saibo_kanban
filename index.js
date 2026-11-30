@@ -393,7 +393,7 @@ export function workspaceView(ctx, store, turnState, args, settings) {
     workspace = { ...workspace, docId };
   }
   const focus = workspace
-    ? { id: workspace.id, title: workspace.title, summary: workspace.summary || '', state: workspace.state || 'draft', docId: workspace.docId || '' }
+    ? { id: workspace.id, title: workspace.title, summary: workspace.summary || '', state: workspace.state || 'draft', docId: workspace.docId || '', updatedAt: workspace.updatedAt || '' }
     : null;
   const terms = displayTerms(ranked, 6);
 

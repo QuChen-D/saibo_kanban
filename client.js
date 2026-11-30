@@ -203,6 +203,16 @@ window.__ModuleLoader__.load({
         toastTimer.current = setTimeout(() => setToast(''), 2600);
       }, []);
 
+      // 草稿箱：工作区台账里 state=draft 的那几条，中心卡就是它
+      useEffect(() => {
+        if (view !== 'drafts') return undefined;
+        let alive = true;
+        api('drafts.list')
+          .then(result => { if (alive) setDrafts(result.drafts || []); })
+          .catch(() => { if (alive) setDrafts([]); });
+        return () => { alive = false; };
+      }, [view, draftTick]);
+
       useEffect(() => {
         if (view !== 'docs') return undefined;
         let alive = true;
@@ -846,6 +856,8 @@ window.__ModuleLoader__.load({
       .skw-self-top { display:flex; align-items:center; gap:6px; width:100%; }
       .skw-self-title { font-weight:650; font-size:12.5px; line-height:1.3; overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
       .skw-self-sub { margin-left:21px; font-size:10.5px; color:var(--dsw-alias-label-secondary,#6b7280); }
+      .skw-self.focus { justify-content:flex-start; padding-top:9px; gap:3px; }
+      .skw-self-goal { font-size:11px; line-height:1.45; color:var(--dsw-alias-label-primary,#374151); overflow:hidden; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; }
 
       .skw-node { position:absolute; display:flex; align-items:flex-start; gap:6px; padding:5px 13px 5px 7px; background:var(--dsw-alias-bg-layer-1,#fff); border:1px solid var(--dsw-alias-border-l2,#d4d8e0); border-radius:9px; box-shadow:0 1px 3px rgba(16,24,40,.05); cursor:pointer; transition:border-color .15s, box-shadow .15s; }
       .skw-node:hover { border-color:var(--dsw-alias-brand-primary,#2563eb); box-shadow:0 4px 14px rgba(16,24,40,.12); }
@@ -1075,6 +1087,13 @@ window.__ModuleLoader__.load({
         || null;
     }
 
+    function hhmm(iso) {
+      const d = new Date(iso);
+      if (Number.isNaN(d.getTime())) return '';
+      const p = v => String(v).padStart(2, '0');
+      return p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
+    }
+
     /** 一轮结束时挂在动作行上面的工作区。 */
     function TurnWorkspaceTail(props) {
       const sessionId = props && props.sessionId ? props.sessionId : '';
@@ -1088,6 +1107,7 @@ window.__ModuleLoader__.load({
       const [closing, setClosing] = useState(false);
       const [closed, setClosed] = useState(null);
       const [refreshing, setRefreshing] = useState(false);
+      const noteTimer = useRef(null);
       const [size, setSize] = useState({ w: 640, h: 420 });
       const canvasRef = useRef(null);
 
@@ -1200,9 +1220,14 @@ window.__ModuleLoader__.load({
         setRefreshing(true);
         api('workspace.summarize', { sessionId })
           .then(result => {
-            const note = result && result.via === 'model' ? '' : '中心卡用了本地摘要：' + ((result && result.reason) || '未知原因');
+            const usedModel = !!(result && result.via === 'model');
+            const note = usedModel
+              ? '已用模型重写 · ' + hhmm(new Date().toISOString())
+              : '只用了本地摘要：' + ((result && result.reason) || '未知原因');
             wsPatch({ note });
             loadWorkspace(sessionId);
+            if (noteTimer.current) clearTimeout(noteTimer.current);
+            noteTimer.current = setTimeout(() => wsPatch({ note: '' }), usedModel ? 5000 : 15000);
           })
           .catch(error => wsPatch({ error: error.message }))
           .finally(() => setRefreshing(false));
@@ -1231,8 +1256,13 @@ window.__ModuleLoader__.load({
           : pickCenter(nodes);
         const others = center ? nodes.filter(node => node.id !== center.id) : nodes;
         const sorted = others.slice().sort((a, b) => b.w - a.w);
-        const centerW = Math.min(230, Math.max(150, size.w * 0.26));
-        const centerH = 62;
+        const isFocus = !!(center && center.isFocus);
+        const centerW = isFocus
+          ? Math.min(380, Math.max(240, size.w * 0.5))
+          : Math.min(230, Math.max(150, size.w * 0.26));
+        const centerH = isFocus
+          ? Math.min(140, Math.max(92, size.h * 0.34))
+          : 62;
         const items = sorted.map(node => {
           const dim = nodeCard(node.w);
           return { node, w: dim.w, h: dim.h, x: 0, y: 0 };
@@ -1252,16 +1282,21 @@ window.__ModuleLoader__.load({
           center ? h('div', {
             className: 'skw-self',
             style: { left: cx - centerW / 2, top: cy - centerH / 2, width: centerW, height: centerH },
-            title: center.title,
-            onClick: () => setSelected(center.id === selected ? null : center.id)
+            title: center.summary || center.title,
+            onClick: isFocus ? undefined : () => setSelected(center.id === selected ? null : center.id)
           },
             h('div', { className: 'skw-self-top' },
-              h('span', { className: 'skw-kb', style: { background: '#2563eb' } }, '做'),
+              h('span', { className: 'skw-kb', style: { background: '#2563eb' } }, isFocus ? '草' : '做'),
               h('span', { className: 'skw-self-title' }, center.title)
             ),
+            isFocus
+              ? h('div', { className: 'skw-self-goal' }, center.summary || '还没整理，点 ⟳ 让模型总结这段对话。')
+              : null,
             h('div', { className: 'skw-self-sub' },
-              (center.status === 'in_progress' ? '正在做' : center.changed ? '刚改的' : '最相关')
-              + ' · ' + center.statusLabel)
+              isFocus
+                ? '工作区草稿 · ' + (center.updatedAt ? '整理于 ' + hhmm(center.updatedAt) : '还没整理')
+                : (center.status === 'in_progress' ? '正在做' : center.changed ? '刚改的' : '最相关')
+                  + ' · ' + center.statusLabel)
           ) : null,
           items.map(it => h('div', {
             key: it.node.id,
@@ -1383,7 +1418,7 @@ window.__ModuleLoader__.load({
             h('button', {
               className: 'skw-icon',
               disabled: refreshing,
-              title: refreshing ? '整理中…' : '刷新中心卡：按关联卡片重新排一次（不调模型）',
+              title: refreshing ? '模型整理中…' : '刷新中心卡：让模型读这段对话，重写成一张中心卡',
               onClick: () => refreshFocus()
             }, refreshing ? '…' : '⟳'),
             h('span', { className: 'skw-grow' }),
