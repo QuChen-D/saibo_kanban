@@ -157,6 +157,9 @@ function dispatch(ctx, store, settings, turnState, method, args) {
     case 'workspace.close': {
       return closeWorkspace(ctx, store, turnState, args, settings);
     }
+    case 'workspace.summarize': {
+      return summarizeWorkspace(ctx, args);
+    }
     case 'drafts.list': {
       return { drafts: listDrafts(store.dataDir) };
     }
@@ -554,6 +557,34 @@ function renderDoc({ title, view, related, changed }) {
  *   todo   → 写一条「待办」的看板记录
  *   shelve → 存成一篇 md 文档，不进看板
  */
+/**
+ * 刷新中心卡：不往对话里塞用户消息，交给宿主侧的 agent 队列跑一次后台整理。
+ * followup 会唤醒一次回合，inject 只排队——两个都试，优先 followup。
+ */
+export function summarizeWorkspace(ctx, args) {
+  const sessionId = typeof args.sessionId === 'string' ? args.sessionId : '';
+  if (!sessionId) throw new BoardError('NO_SESSION', '缺少会话 id');
+  const agents = ctx.get('agents');
+  const agent = agents && typeof agents.get === 'function' ? agents.get(sessionId) : null;
+  if (!agent) throw new BoardError('NO_AGENT', '这个会话现在没有活动的 agent，等这一轮回复完再试');
+  const instruction = '【后台整理】把这轮对话整理成工作区中心：调用 board_focus。标题一句话，说明按做什么、为什么、谁来做、什么时候、在哪、怎么做讲清楚，用人话，别列字段。只调工具，不用回复用户。';
+  const message = {
+    role: 'user',
+    id: 'sum-' + Date.now().toString(36),
+    content: [{ type: 'text', text: instruction }],
+    source: { kind: 'user' }
+  };
+  if (typeof agent.followup === 'function') {
+    agent.followup(message);
+    return { ok: true, channel: 'followup' };
+  }
+  if (typeof agent.inject === 'function') {
+    agent.inject(message);
+    return { ok: true, channel: 'inject' };
+  }
+  throw new BoardError('NO_CHANNEL', '这个 agent 没有可用的消息通道');
+}
+
 export function closeWorkspace(ctx, store, turnState, args, settings) {
   const sessionId = typeof args.sessionId === 'string' ? args.sessionId : '';
   const mode = args.mode === 'shelve' ? 'shelve' : args.mode === 'todo' ? 'todo' : 'done';

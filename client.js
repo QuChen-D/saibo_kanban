@@ -146,6 +146,7 @@ window.__ModuleLoader__.load({
       .sk-draft-s { margin-top:2px; font-size:12px; color:var(--dsw-alias-label-secondary,#6b7280); overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
       .sk-draft-m { margin-top:4px; font-size:11px; color:var(--dsw-alias-label-secondary,#6b7280); }
       .sk-draft-empty { padding:28px 8px; color:var(--dsw-alias-label-secondary,#6b7280); font-size:12.5px; line-height:1.8; }
+      .sk-draft-tip { font-size:12px; line-height:1.7; color:var(--dsw-alias-label-secondary,#6b7280); margin-bottom:10px; }
       .sk-draft-empty-t { font-size:13.5px; font-weight:600; color:var(--dsw-alias-label-primary,#17181a); margin-bottom:4px; }
       .sk-docs { display:flex; gap:14px; height:calc(100vh - 220px); min-height:320px; }
       .sk-doclist { width:280px; flex:none; overflow:auto; border:1px solid var(--dsw-alias-border-l1,#e6e7eb); border-radius:10px; background:var(--dsw-alias-bg-layer-1,#fff); padding:6px; }
@@ -418,6 +419,7 @@ window.__ModuleLoader__.load({
         content = h('div', { className: 'sk-drafts' },
           drafts.length === 0
             ? h('div', { className: 'sk-draft-empty' },
+              h('div', { className: 'sk-draft-tip' }, '工作区右上角的 ⟳ 会按这轮对话重新总结一张中心卡。'),
               h('div', { className: 'sk-draft-empty-t' }, '还没有工作区'),
               h('div', null, '告诉我要做什么，这段对话就会变成一个工作区——中间的卡片就是它。'))
             : drafts.map(draft => h('div', {
@@ -1084,6 +1086,7 @@ window.__ModuleLoader__.load({
       const [saving, setSaving] = useState(false);
       const [closing, setClosing] = useState(false);
       const [closed, setClosed] = useState(null);
+      const [refreshing, setRefreshing] = useState(false);
       const [size, setSize] = useState({ w: 640, h: 420 });
       const canvasRef = useRef(null);
 
@@ -1191,17 +1194,18 @@ window.__ModuleLoader__.load({
         api('delete', { id: node.id }).then(() => dropNode(node.id)).catch(() => {});
       }, [dropNode]);
 
-      const generateFocus = useCallback(() => {
-        const actions = props && props.inputActions;
-        if (!actions || typeof actions.setDraft !== 'function' || typeof actions.submit !== 'function') {
-          wsPatch({ error: '输入框还没就绪，手动发一句「把这轮整理成工作区中心」也行' });
-          return;
-        }
-        actions.setDraft('把这轮对话整理成工作区中心：调用 board_focus。标题一句话，说明按做什么、为什么、谁来做、什么时候、在哪、怎么做讲清楚，用人话，别列字段。');
-        setTimeout(() => {
-          try { actions.submit(); } catch (error) { wsPatch({ error: '发送失败：' + error.message }); }
-        }, 60);
-      }, [props]);
+      const refreshFocus = useCallback(() => {
+        if (!sessionId) return;
+        setRefreshing(true);
+        api('workspace.summarize', { sessionId })
+          .then(() => {
+            wsPatch({ error: '' });
+            setTimeout(() => loadWorkspace(sessionId), 1200);
+          })
+          .catch(error => wsPatch({ error: error.message }))
+          .finally(() => setRefreshing(false));
+      }, [sessionId]);
+
 
       const finishWorkspace = useCallback(mode => {
         if (closing || closed) return;
@@ -1371,12 +1375,7 @@ window.__ModuleLoader__.load({
               h('button', { className: store.view === 'graph' ? 'on' : '', onClick: () => wsPatch({ view: 'graph' }) }, '图'),
               h('button', { className: store.view === 'list' ? 'on' : '', onClick: () => wsPatch({ view: 'list' }) }, '列')
             ),
-            h('button', {
-              className: 'skw-icon',
-              style: { width: 'auto', padding: '0 8px', fontSize: 11 },
-              title: '把这轮对话整理成工作区中心（会发一条消息）',
-              onClick: () => generateFocus()
-            }, '生成中心卡'),
+            h('button', { className: 'skw-icon', title: '刷新中心卡（后台重新总结一次）', onClick: () => refreshFocus() }, '⟳'),
             h('span', { className: 'skw-grow' }),
             changes.length ? h('span', { className: 'skw-hint' }, '本轮改了 ' + changes.length) : null,
             h('button', {
