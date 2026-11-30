@@ -414,7 +414,29 @@ window.__ModuleLoader__.load({
       }, sort.key === key ? (sort.dir === 'asc' ? '▲' : '▼') : '⇅');
 
       let content = null;
-      if (view === 'docs') {
+      if (view === 'drafts') {
+        content = h('div', { className: 'sk-drafts' },
+          drafts.length === 0
+            ? h('div', { className: 'sk-draft-empty' },
+              h('div', { className: 'sk-draft-empty-t' }, '还没有工作区'),
+              h('div', null, '告诉我要做什么，这段对话就会变成一个工作区——中间的卡片就是它。'))
+            : drafts.map(draft => h('div', {
+              key: draft.id,
+              className: 'sk-draft-row',
+              onClick: () => {
+                if (!draft.docId) return;
+                setView('docs');
+                setDocTick(v => v + 1);
+                setTimeout(() => openDoc(draft.docId), 60);
+              }
+            },
+              h('div', { className: 'sk-draft-t' }, draft.title || draft.id),
+              h('div', { className: 'sk-draft-s' }, (draft.summary || '').slice(0, 120)),
+              h('div', { className: 'sk-draft-m' },
+                (draft.updatedAt ? new Date(draft.updatedAt).toLocaleString() : '') + ' · ' + draft.id)
+            ))
+        );
+      } else if (view === 'docs') {
         content = h('div', { className: 'sk-docs' },
           h('div', { className: 'sk-doclist' },
             docs.length === 0
