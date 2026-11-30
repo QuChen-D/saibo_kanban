@@ -1342,11 +1342,11 @@ window.__ModuleLoader__.load({
             : h('div', { className: 'skw-actions' },
               h('button', {
                 type: 'button',
-                className: 'skw-act primary',
+                className: 'skw-act',
                 disabled: closing,
-                title: '收成一条已完成的看板记录',
-                onClick: () => finishWorkspace('done')
-              }, closing ? '处理中…' : '完结'),
+                title: '收成一篇文档，进「文档」列表',
+                onClick: () => finishWorkspace('shelve')
+              }, '搁置'),
               h('button', {
                 type: 'button',
                 className: 'skw-act',
@@ -1356,11 +1356,11 @@ window.__ModuleLoader__.load({
               }, '待办'),
               h('button', {
                 type: 'button',
-                className: 'skw-act',
+                className: 'skw-act primary',
                 disabled: closing,
-                title: '收成一篇文档，进「文档」列表',
-                onClick: () => finishWorkspace('shelve')
-              }, '搁置')
+                title: '收成一条已完成的看板记录',
+                onClick: () => finishWorkspace('done')
+              }, closing ? '处理中…' : '完结')
             ))
         )
       );
