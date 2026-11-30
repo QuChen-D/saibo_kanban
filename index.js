@@ -85,7 +85,7 @@ export function apply(ctx, config) {
       }
       try {
         const payload = await readJsonBody(req);
-        const result = dispatch(ctx, store, settings, turnState, payload.method, payload.args || {});
+        const result = await dispatch(ctx, store, settings, turnState, payload.method, payload.args || {});
         res.writeHead(200, { 'content-type': 'application/json' });
         res.end(JSON.stringify({ ok: true, result }));
       } catch (error) {
@@ -100,7 +100,7 @@ export function apply(ctx, config) {
   }), 'saibo-kanban: /saibo-kanban/api');
 }
 
-function dispatch(ctx, store, settings, turnState, method, args) {
+async function dispatch(ctx, store, settings, turnState, method, args) {
   switch (method) {
     case 'list': {
       const result = store.list({ limit: 2000 });
@@ -561,10 +561,8 @@ function renderDoc({ title, view, related, changed }) {
  * 刷新中心卡：不调模型、不经对话通道，直接从"这个工作区的关联卡片"里按时间排出来拼一段。
  * 之前走 agent.followup 会以用户消息的形式漏到对话里，那条路封掉了。
  */
-export function summarizeWorkspace(ctx, store, turnState, args, settings) {
-  const sessionId = typeof args.sessionId === 'string' ? args.sessionId : '';
-  if (!sessionId) throw new BoardError('NO_SESSION', '缺少会话 id');
-  const view = workspaceView(ctx, store, turnState, { sessionId }, settings || {});
+/** 机械摘要：关联卡片按时间排。模型没开或失败时用它兜底。 */
+function mechanicalSummary(view) {
   const nodes = (view.nodes || []).slice().sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
   const lines = [];
   if (view.topic) lines.push('在聊：' + view.topic);
@@ -576,26 +574,103 @@ export function summarizeWorkspace(ctx, store, turnState, args, settings) {
       const when = String(node.updatedAt || '').slice(0, 10);
       lines.push('- ' + node.title + '（' + node.statusLabel + (node.scope ? ' · ' + node.scope : '') + (when ? ' · ' + when : '') + '）');
     }
-    if (nodes.length > 8) lines.push('…另有 ' + (nodes.length - 8) + ' 条');
   }
-  const summary = lines.join('\n');
-  const existing = workspaceForSession(store.dataDir, sessionId);
+  return lines.join('\n');
+}
+
+const SUMMARY_PROMPT = [
+  '你在帮一个看板插件整理"这段对话正在做什么"。',
+  '输出一段中文，150 字以内，用人话把这几件事讲清楚：做什么、为什么、谁来做、什么时候、在哪、怎么做。',
+  '不要列字段名，不要小标题，不要 markdown，只输出这一段话。'
+].join('\n');
+
+/** 取最近若干条消息拼成上下文文本。 */
+function transcriptFor(ctx, sessionId, limit) {
+  let messages;
+  try { messages = sessionMessages(ctx, sessionId); } catch { return ''; }
+  const picked = [];
+  for (let i = messages.length - 1; i >= 0 && picked.length < limit; i -= 1) {
+    const message = messages[i];
+    if (!message || (message.role !== 'user' && message.role !== 'assistant')) continue;
+    const text = cleanUserText(messageText(message));
+    if (!text) continue;
+    picked.push((message.role === 'user' ? '用户：' : '助手：') + text.slice(0, 600));
+  }
+  return picked.reverse().join('\n\n');
+}
+
+/** 刷新中心卡：优先调一次模型（用用户自己的凭证），失败退回机械摘要。 */
+export async function summarizeWorkspace(ctx, store, turnState, args, settings) {
+  const sessionId = typeof args.sessionId === 'string' ? args.sessionId : '';
+  if (!sessionId) throw new BoardError('NO_SESSION', '缺少会话 id');
+  const view = workspaceView(ctx, store, turnState, { sessionId }, settings || {});
+  let summary = '';
+  let via = 'local';
+
+  const useModel = !settings || settings.workspaceSummaryModel !== false;
+  if (useModel) {
+    try {
+      const credentials = ctx.get('credentials');
+      const resolved = credentials && typeof credentials.resolve === 'function'
+        ? await credentials.resolve('DEEPSEEK_API_KEY')
+        : null;
+      const key = resolved && resolved.value ? String(resolved.value) : '';
+      if (key) {
+        const base = (settings && settings.workspaceSummaryBaseUrl) || 'https://api.deepseek.com';
+        const model = (settings && settings.workspaceSummaryModelName) || 'deepseek-chat';
+        const context = [
+          '对话片段：',
+          transcriptFor(ctx, sessionId, 24) || '（没有取到对话）',
+          '',
+          '工作区已有的关联条目：',
+          (view.nodes || []).slice(0, 12).map(n => '- ' + n.title + '（' + n.statusLabel + ' · ' + (n.scope || '未定') + '）').join('\n') || '（无）'
+        ].join('\n');
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 25000);
+        const response = await fetch(base.replace(/\/$/, '') + '/chat/completions', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', authorization: 'Bearer ' + key },
+          body: JSON.stringify({
+            model,
+            temperature: 0.3,
+            messages: [
+              { role: 'system', content: SUMMARY_PROMPT },
+              { role: 'user', content: context }
+            ]
+          }),
+          signal: controller.signal
+        }).finally(() => clearTimeout(timer));
+        const data = await response.json();
+        const text = data && data.choices && data.choices[0] && data.choices[0].message
+          ? String(data.choices[0].message.content || '').trim()
+          : '';
+        if (text) { summary = text; via = 'model'; }
+      }
+    } catch (error) {
+      summary = '';
+    }
+  }
+
+  if (!summary) summary = mechanicalSummary(view);
   const now = new Date().toISOString();
+  const existing = workspaceForSession(store.dataDir, sessionId);
+  const writeDoc = (title, docId) => writeDocFile(store.dataDir, docId, ('# ' + title + '\n\n> 草稿 · ' + now + '\n\n' + summary + '\n'));
+
   if (existing) {
-    writeDocFile(store.dataDir, existing.docId || ('d-' + Date.now().toString(36)), ('# ' + existing.title + '\n\n> 草稿 · ' + now + '\n\n' + summary + '\n'));
-    appendWorkspace(store.dataDir, { ...existing, summary, updatedAt: now, rev: (existing.rev || 1) + 1 });
-    return { ok: true, id: existing.id, title: existing.title, summary };
+    const docId = existing.docId || ('d-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5));
+    writeDoc(existing.title, docId);
+    appendWorkspace(store.dataDir, { ...existing, summary, docId, updatedAt: now, rev: (existing.rev || 1) + 1 });
+    return { ok: true, id: existing.id, title: existing.title, summary, via };
   }
   const id = newWorkspaceId();
   const docId = 'd-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   const title = (view.topic || '未命名工作区').slice(0, 60);
-  writeDocFile(store.dataDir, docId, ('# ' + title + '\n\n> 草稿 · ' + now + '\n\n' + summary + '\n'));
+  writeDoc(title, docId);
   appendDocIndex(store.dataDir, { v: 1, id: docId, title, sessionId, time: now, bytes: summary.length, state: 'draft', note: '工作区草稿' });
   appendWorkspace(store.dataDir, {
-    v: 1, id, title, summary, state: 'draft', sessions: [sessionId], docId, rev: 1,
-    createdAt: now, updatedAt: now
+    v: 1, id, title, summary, state: 'draft', sessions: [sessionId], docId, rev: 1, createdAt: now, updatedAt: now
   });
-  return { ok: true, id, title, summary };
+  return { ok: true, id, title, summary, via };
 }
 
 export function closeWorkspace(ctx, store, turnState, args, settings) {

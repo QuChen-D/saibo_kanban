@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.8.23
+
+- 刷新中心卡真的连模型了：宿主通过 `ctx.credentials.resolve('DEEPSEEK_API_KEY')` 取用户自己的密钥（插件不读文件、不落盘、不写进上下文），直接请求 provider 的 `/chat/completions`，把这轮内容压成一段 150 字以内的 6 要素说明。
+- 送进去的上下文是**最近 24 条对话 + 这个工作区已有的关联条目**，不是最后一轮。
+- 失败就退机械摘要（关联卡片按时间排），按钮不会卡住；返回里带 `via: model | local` 说明这次走的是哪条。
+- 配置新增：`workspaceSummaryModel`（false 关闭模型调用）、`workspaceSummaryBaseUrl`、`workspaceSummaryModelName`。
+
 ## 0.8.22
 
 - 刷新按钮不再碰对话通道：0.8.21 走 `agent.followup`，那条指令还是会以用户消息的形式出现在会话里，等于没解决。现在改成**纯本地整理**——把这个工作区的关联卡片按时间从新到旧排，拼成一段中心摘要，写进 `workspaces.jsonl` 和草稿 md。不调模型、不进对话、不会多出任何一条消息。
