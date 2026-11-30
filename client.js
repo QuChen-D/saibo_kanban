@@ -228,7 +228,14 @@ window.__ModuleLoader__.load({
         } catch (e) { setError(e.message); }
       }, []);
 
-      useEffect(() => { load(); }, [load]);
+      useEffect(() => { if (view !== 'docs') load(); }, [view, load]);
+
+      // 切回窗口时刷一次：工作区那边刚写完的记录能立刻看到
+      useEffect(() => {
+        const onFocus = () => { load(); };
+        window.addEventListener('focus', onFocus);
+        return () => window.removeEventListener('focus', onFocus);
+      }, [load]);
 
       const run = useCallback(async (fn, ok) => {
         setBusy(true);
@@ -1031,7 +1038,6 @@ window.__ModuleLoader__.load({
       const [selected, setSelected] = useState(null);
       const [editing, setEditing] = useState(null);
       const [saving, setSaving] = useState(false);
-      const [closeMenu, setCloseMenu] = useState(false);
       const [closing, setClosing] = useState(false);
       const [closed, setClosed] = useState(null);
       const [size, setSize] = useState({ w: 640, h: 420 });
@@ -1144,7 +1150,6 @@ window.__ModuleLoader__.load({
       const finishWorkspace = useCallback(mode => {
         if (closing || closed) return;
         setClosing(true);
-        setCloseMenu(false);
         api('workspace.close', { sessionId, mode })
           .then(result => setClosed(result))
           .catch(() => {})
@@ -1330,20 +1335,25 @@ window.__ModuleLoader__.load({
           !store.open ? null : (closed
             ? h('div', { className: 'skw-done' },
               closed.mode === 'shelve'
-                ? '已搁置 · ' + ((closed.doc && closed.doc.id) || '') + '（去「文档」看）'
-                : (closed.mode === 'todo' ? '已转待办 · ' : '已完结 · ') + ((closed.item && closed.item.id) || ''))
+                ? '已搁置 · ' + ((closed.doc && closed.doc.id) || '') + '（看板 · 文档）'
+                : (closed.mode === 'todo' ? '已转待办 · ' : '已完结 · ')
+                  + ((closed.item && closed.item.id) || '')
+                  + (closed.mode === 'todo' ? '（看板 · 待办）' : '（看板 · 已完成）'))
             : h('div', { className: 'skw-actions' },
-              closeMenu ? h('div', { className: 'skw-menu' },
-                h('button', { type: 'button', onClick: () => finishWorkspace('done') }, '已完成'),
-                h('button', { type: 'button', onClick: () => finishWorkspace('todo') }, '转待办')
-              ) : null,
               h('button', {
                 type: 'button',
                 className: 'skw-act primary',
                 disabled: closing,
-                title: '把这段收成一条看板记录',
-                onClick: () => setCloseMenu(value => !value)
+                title: '收成一条已完成的看板记录',
+                onClick: () => finishWorkspace('done')
               }, closing ? '处理中…' : '完结'),
+              h('button', {
+                type: 'button',
+                className: 'skw-act',
+                disabled: closing,
+                title: '收成一条待办记录：设计定了，还没动手',
+                onClick: () => finishWorkspace('todo')
+              }, '待办'),
               h('button', {
                 type: 'button',
                 className: 'skw-act',
