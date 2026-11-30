@@ -95,4 +95,16 @@ for (const [key, entry] of registry) {
   });
 }
 
+// 0.8.28 的教训：草稿箱页签画得挺好，就是没人去请求 drafts.list，于是永远是空的。
+// 状态变量被声明、被渲染，但没有任何地方写它——静态查一遍比真跑界面便宜。
+ok('草稿箱真的去取数据', () => {
+  assert.match(source, /api\('drafts\.list'\)/, '草稿箱没有请求 drafts.list：界面会永远空着');
+  assert.match(source, /setDrafts\(/, 'drafts 状态没有地方写入');
+});
+
+ok('工作区中心卡用摘要当正文', () => {
+  assert.match(source, /skw-self-goal/, '中心卡没有渲染摘要的容器');
+  assert.match(source, /data\.focus/, '中心卡没有读工作区摘要');
+});
+
 console.log(passed + ' 项通过 · 注册 ' + registry.size + ' 个组件');
