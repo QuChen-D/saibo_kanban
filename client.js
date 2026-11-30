@@ -186,6 +186,12 @@ window.__ModuleLoader__.load({
       const fileRef = useRef(null);
       const toastTimer = useRef(null);
 
+      const say = useCallback(msg => {
+        setToast(msg);
+        if (toastTimer.current) clearTimeout(toastTimer.current);
+        toastTimer.current = setTimeout(() => setToast(''), 2600);
+      }, []);
+
       useEffect(() => {
         if (view !== 'docs') return undefined;
         let alive = true;
@@ -213,12 +219,6 @@ window.__ModuleLoader__.load({
           .catch(error => say(error.message))
           .finally(() => setDocBusy(false));
       }, [docSel, docBody, docBusy, say]);
-
-      const say = useCallback(msg => {
-        setToast(msg);
-        if (toastTimer.current) clearTimeout(toastTimer.current);
-        toastTimer.current = setTimeout(() => setToast(''), 2600);
-      }, []);
 
       const load = useCallback(async () => {
         try {
