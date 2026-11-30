@@ -206,7 +206,7 @@ window.__ModuleLoader__.load({
         if (view !== 'docs') return undefined;
         let alive = true;
         api('docs.list')
-          .then(result => { if (alive) setDocs(result.docs || []); })
+          .then(result => { if (alive) setDocs((result.docs || []).filter(doc => (doc.state || 'shelved') !== 'draft')); })
           .catch(() => { if (alive) setDocs([]); });
         return () => { alive = false; };
       }, [view, docTick]);
@@ -324,7 +324,7 @@ window.__ModuleLoader__.load({
           ['drafts', 'docs', 'board', 'table'].map(v => h('button', {
             key: v, className: 'sk-tab' + (view === v ? ' on' : ''),
             onClick: () => setView(v)
-          }, v === 'drafts' ? '草稿箱' : v === 'docs' ? '文档' : v === 'board' ? '看板' : '表格'))
+          }, v === 'drafts' ? '草稿箱' : v === 'docs' ? '搁置' : v === 'board' ? '看板' : '表格'))
         ),
         h('input', {
           className: 'sk-search', placeholder: '搜索标题 / 编号 / 范围',
@@ -1169,6 +1169,18 @@ window.__ModuleLoader__.load({
         api('delete', { id: node.id }).then(() => dropNode(node.id)).catch(() => {});
       }, [dropNode]);
 
+      const generateFocus = useCallback(() => {
+        const actions = props && props.inputActions;
+        if (!actions || typeof actions.setDraft !== 'function' || typeof actions.submit !== 'function') {
+          wsPatch({ error: '输入框还没就绪，手动发一句「把这轮整理成工作区中心」也行' });
+          return;
+        }
+        actions.setDraft('把这轮对话整理成工作区中心：调用 board_focus。标题一句话，说明按做什么、为什么、谁来做、什么时候、在哪、怎么做讲清楚，用人话，别列字段。');
+        setTimeout(() => {
+          try { actions.submit(); } catch (error) { wsPatch({ error: '发送失败：' + error.message }); }
+        }, 60);
+      }, [props]);
+
       const finishWorkspace = useCallback(mode => {
         if (closing || closed) return;
         setClosing(true);
@@ -1337,7 +1349,12 @@ window.__ModuleLoader__.load({
               h('button', { className: store.view === 'graph' ? 'on' : '', onClick: () => wsPatch({ view: 'graph' }) }, '图'),
               h('button', { className: store.view === 'list' ? 'on' : '', onClick: () => wsPatch({ view: 'list' }) }, '列')
             ),
-            h('button', { className: 'skw-icon', title: '重新检索', onClick: () => loadWorkspace(sessionId) }, '⟳'),
+            h('button', {
+              className: 'skw-icon',
+              style: { width: 'auto', padding: '0 8px', fontSize: 11 },
+              title: '把这轮对话整理成工作区中心（会发一条消息）',
+              onClick: () => generateFocus()
+            }, '生成中心卡'),
             h('span', { className: 'skw-grow' }),
             changes.length ? h('span', { className: 'skw-hint' }, '本轮改了 ' + changes.length) : null,
             h('button', {
