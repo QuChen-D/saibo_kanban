@@ -16,6 +16,7 @@ import {
   buildIndex, searchIndex, hitView, buildInjectText, estimateTokens, displayTerms
 } from './lib/recall.js';
 import { appendRecall, recallStats } from './lib/recall-log.js';
+import { workspaceForSession, listDrafts, appendWorkspace } from './lib/workspaces.js';
 
 export const inject = ['tools', 'webServer'];
 
@@ -35,10 +36,9 @@ function recallIndexFor(store) {
 
 const BOARD_WORK_HINT = [
   '看板：',
-  '- 开工 —— 新目标、新任务、新想法：board_record 记一张（做什么、为什么）；已经动手的 in_progress，只是先记下的 todo。',
-  '- 收工 —— 办完了、卡住了：找到那张卡，board_update 写结果，再写复盘（踩过什么坑、方案变过几次、下次怎么做）；小事一句就够。',
-  '- 中间 —— 不按轮记；过程或闲聊里冒出好想法、意外发现，随手 board_record 一张，别攒着。',
-  '- 复盘 —— 拿结果倒推：先看相关条目和会话，再下结论。'
+  '- 开工时用 board_focus 把这件事讲清楚——做什么、为什么、谁来做、什么时候、在哪、怎么做，用人话，不要列字段。没变就不用写。',
+  '- 中途冒出的独立结论（决策、坑、设计、新任务）各记一张卡，正文最后一行写「归属：<中心 id>」。',
+  '- 只记能单独读懂的一句话结论，"我刚做了什么"不记。'
 ].join('\n');
 
 export function apply(ctx, config) {
@@ -156,6 +156,9 @@ function dispatch(ctx, store, settings, turnState, method, args) {
     }
     case 'workspace.close': {
       return closeWorkspace(ctx, store, turnState, args, settings);
+    }
+    case 'drafts.list': {
+      return { drafts: listDrafts(store.dataDir) };
     }
     case 'docs.list': {
       return { docs: listDocs(store.dataDir) };
@@ -372,6 +375,23 @@ export function workspaceView(ctx, store, turnState, args, settings) {
   }
 
   const nodes = [...byId.values()].sort((a, b) => b.w - a.w);
+
+  // 工作区：AI 写过的中心摘要就是中心卡；顺带保证草稿文档已经落盘
+  let workspace = workspaceForSession(store.dataDir, sessionId);
+  if (workspace && !workspace.docId) {
+    const docId = `d-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+    const body = [`# ${workspace.title}`, '', `> 草稿 · ${workspace.updatedAt || ''}`, '', workspace.summary || '', ''].join('\n');
+    const bytes = writeDocFile(store.dataDir, docId, body);
+    appendDocIndex(store.dataDir, {
+      v: 1, id: docId, title: workspace.title, sessionId,
+      time: new Date().toISOString(), bytes, state: 'draft', note: '工作区草稿'
+    });
+    appendWorkspace(store.dataDir, { ...workspace, docId, updatedAt: new Date().toISOString() });
+    workspace = { ...workspace, docId };
+  }
+  const focus = workspace
+    ? { id: workspace.id, title: workspace.title, summary: workspace.summary || '', state: workspace.state || 'draft', docId: workspace.docId || '' }
+    : null;
   const terms = displayTerms(ranked, 6);
 
   appendRecall(store.dataDir, {
@@ -392,6 +412,7 @@ export function workspaceView(ctx, store, turnState, args, settings) {
   return {
     sessionId,
     topic,
+    focus,
     nodes,
     changes,
     terms,

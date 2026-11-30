@@ -5,6 +5,7 @@
  * 物理删除只用于「这条本身搞错了」；不用了请改状态或用 board_supersede。
  */
 import { DEFAULT_KINDS, STATUSES, BoardError } from './core.js';
+import { workspaceForSession, newWorkspaceId, appendWorkspace } from './lib/workspaces.js';
 
 const text = value => [{ type: 'text', text: value }];
 
@@ -38,6 +39,64 @@ export function createTools(store, options = {}) {
   const maxBriefChars = options.maxBriefChars ?? 4000;
 
   return [
+    {
+      name: 'board_focus',
+      description: '写清这段对话在做什么：一句标题 + 一段说明。一个会话只有一个工作区，重复调用就是更新它。',
+      parameters: {
+        type: 'object',
+        properties: {
+          title: { type: 'string', description: '一句话：这件事是什么' },
+          summary: {
+            type: 'string',
+            description: '把这件事讲清楚：做什么、为什么、谁来做、什么时候、在哪、怎么做。用人话写，不用分段列字段。'
+          }
+        },
+        required: ['title', 'summary'],
+        additionalProperties: false
+      },
+      output: {
+        schema: {
+          type: 'object',
+          properties: {
+            id: { type: 'string' },
+            title: { type: 'string' },
+            state: { type: 'string' },
+            created: { type: 'boolean' }
+          },
+          required: ['id', 'title', 'state', 'created']
+        },
+        render: (_args, value) => text('工作区 ' + value.id + '：' + value.title + '（' + value.state + '）')
+      },
+      execute: wrap(async (args, exec) => {
+        const sessionId = exec && exec.agent && exec.agent.id ? String(exec.agent.id) : '';
+        if (!sessionId) throw new BoardError('NO_SESSION', '拿不到当前会话');
+        const title = String(args.title || '').trim();
+        const summary = String(args.summary || '').trim();
+        if (!title) throw new BoardError('NO_TITLE', '标题不能空');
+        const existing = workspaceForSession(exec.store ? exec.store.dataDir : store.dataDir, sessionId);
+        const now = new Date().toISOString();
+        if (existing) {
+          appendWorkspace(store.dataDir, {
+            ...existing, title, summary, updatedAt: now, rev: (existing.rev || 1) + 1
+          });
+          return { id: existing.id, title, state: existing.state || 'draft', created: false };
+        }
+        const id = newWorkspaceId();
+        appendWorkspace(store.dataDir, {
+          v: 1,
+          id,
+          title,
+          summary,
+          state: 'draft',
+          sessions: [sessionId],
+          docId: '',
+          rev: 1,
+          createdAt: now,
+          updatedAt: now
+        });
+        return { id, title, state: 'draft', created: true };
+      })
+    },
     {
       name: 'board_brief',
       description: '读取看板简报：按状态列出全部条目。只读，不修改数据。',

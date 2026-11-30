@@ -139,6 +139,14 @@ window.__ModuleLoader__.load({
       .sk-dialog input[type=file] { font:inherit; font-size:12.5px; }
       .sk-kv { display:flex; gap:12px; flex-wrap:wrap; font-size:12.5px; }
       .sk-kv b { font-weight:650; }
+      .sk-drafts { display:flex; flex-direction:column; gap:8px; max-width:720px; }
+      .sk-draft-row { padding:10px 12px; border:1px solid var(--dsw-alias-border-l1,#e6e7eb); border-radius:9px; background:var(--dsw-alias-bg-layer-1,#fff); cursor:pointer; }
+      .sk-draft-row:hover { border-color:var(--dsw-alias-border-l2,#c9ccd3); }
+      .sk-draft-t { font-size:13px; font-weight:600; }
+      .sk-draft-s { margin-top:2px; font-size:12px; color:var(--dsw-alias-label-secondary,#6b7280); overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
+      .sk-draft-m { margin-top:4px; font-size:11px; color:var(--dsw-alias-label-secondary,#6b7280); }
+      .sk-draft-empty { padding:28px 8px; color:var(--dsw-alias-label-secondary,#6b7280); font-size:12.5px; line-height:1.8; }
+      .sk-draft-empty-t { font-size:13.5px; font-weight:600; color:var(--dsw-alias-label-primary,#17181a); margin-bottom:4px; }
       .sk-docs { display:flex; gap:14px; height:calc(100vh - 220px); min-height:320px; }
       .sk-doclist { width:280px; flex:none; overflow:auto; border:1px solid var(--dsw-alias-border-l1,#e6e7eb); border-radius:10px; background:var(--dsw-alias-bg-layer-1,#fff); padding:6px; }
       .sk-docrow { padding:8px 10px; border-radius:8px; cursor:pointer; }
@@ -183,6 +191,8 @@ window.__ModuleLoader__.load({
       const [docDirty, setDocDirty] = useState(false);
       const [docBusy, setDocBusy] = useState(false);
       const [docTick, setDocTick] = useState(0);
+      const [drafts, setDrafts] = useState([]);
+      const [draftTick, setDraftTick] = useState(0);
       const fileRef = useRef(null);
       const toastTimer = useRef(null);
 
@@ -311,10 +321,10 @@ window.__ModuleLoader__.load({
       const head = h('div', { className: 'sk-head' },
         h('span', { className: 'sk-title' }, '看板'),
         h('div', { className: 'sk-tabs' },
-          ['inbox', 'docs', 'board', 'table'].map(v => h('button', {
+          ['drafts', 'docs', 'board', 'table'].map(v => h('button', {
             key: v, className: 'sk-tab' + (view === v ? ' on' : ''),
             onClick: () => setView(v)
-          }, v === 'inbox' ? '收件箱' : v === 'docs' ? '文档' : v === 'board' ? '看板' : '表格'))
+          }, v === 'drafts' ? '草稿箱' : v === 'docs' ? '文档' : v === 'board' ? '看板' : '表格'))
         ),
         h('input', {
           className: 'sk-search', placeholder: '搜索标题 / 编号 / 范围',
@@ -954,7 +964,19 @@ window.__ModuleLoader__.load({
       return items;
     }
 
-    /** 工作区数据所有轮共一份；只有最新一轮负责渲染。默认展开，不记状态。 */
+    /** 开关只控制显不显示，不决定要不要进上下文；默认开，关过一次就记住。 */
+    function readOpenPref() {
+      try {
+        const raw = window.localStorage.getItem('saibo.workspace.open');
+        return raw === null ? true : raw === '1';
+      } catch { return true; }
+    }
+
+    function saveOpenPref(open) {
+      try { window.localStorage.setItem('saibo.workspace.open', open ? '1' : '0'); } catch { /* 存不下就算 */ }
+    }
+
+    /** 工作区数据所有轮共一份；只有最新一轮负责渲染。 */
     const wsStore = {
       sessionId: '',
       data: null,
