@@ -606,6 +606,7 @@ export async function summarizeWorkspace(ctx, store, turnState, args, settings) 
   const view = workspaceView(ctx, store, turnState, { sessionId }, settings || {});
   let summary = '';
   let via = 'local';
+  let reason = '';
 
   const useModel = !settings || settings.workspaceSummaryModel !== false;
   if (useModel) {
@@ -615,6 +616,9 @@ export async function summarizeWorkspace(ctx, store, turnState, args, settings) 
         ? await credentials.resolve('DEEPSEEK_API_KEY')
         : null;
       const key = resolved && resolved.value ? String(resolved.value) : '';
+      if (!credentials) reason = 'no-credentials-service';
+      else if (!resolved) reason = 'no-credential-record';
+      else if (!key) reason = 'empty-key';
       if (key) {
         const base = (settings && settings.workspaceSummaryBaseUrl) || 'https://api.deepseek.com';
         const model = (settings && settings.workspaceSummaryModelName) || 'deepseek-chat';
@@ -644,14 +648,16 @@ export async function summarizeWorkspace(ctx, store, turnState, args, settings) 
         const text = data && data.choices && data.choices[0] && data.choices[0].message
           ? String(data.choices[0].message.content || '').trim()
           : '';
-        if (text) { summary = text; via = 'model'; }
+        if (text) { summary = text; via = 'model'; reason = ''; }
+        else reason = reason || 'empty-response';
       }
     } catch (error) {
       summary = '';
+      reason = 'exception:' + (error && error.message ? error.message : 'unknown');
     }
   }
 
-  if (!summary) summary = mechanicalSummary(view);
+  if (!summary) { summary = mechanicalSummary(view); via = 'local'; }
   const now = new Date().toISOString();
   const existing = workspaceForSession(store.dataDir, sessionId);
   const writeDoc = (title, docId) => writeDocFile(store.dataDir, docId, ('# ' + title + '\n\n> 草稿 · ' + now + '\n\n' + summary + '\n'));
@@ -660,7 +666,7 @@ export async function summarizeWorkspace(ctx, store, turnState, args, settings) 
     const docId = existing.docId || ('d-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5));
     writeDoc(existing.title, docId);
     appendWorkspace(store.dataDir, { ...existing, summary, docId, updatedAt: now, rev: (existing.rev || 1) + 1 });
-    return { ok: true, id: existing.id, title: existing.title, summary, via };
+    return { ok: true, id: existing.id, title: existing.title, summary, via, reason };
   }
   const id = newWorkspaceId();
   const docId = 'd-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
@@ -670,7 +676,7 @@ export async function summarizeWorkspace(ctx, store, turnState, args, settings) 
   appendWorkspace(store.dataDir, {
     v: 1, id, title, summary, state: 'draft', sessions: [sessionId], docId, rev: 1, createdAt: now, updatedAt: now
   });
-  return { ok: true, id, title, summary, via };
+  return { ok: true, id, title, summary, via, reason };
 }
 
 export function closeWorkspace(ctx, store, turnState, args, settings) {

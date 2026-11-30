@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.24
+
+- 刷新中心卡失败时把原因说出来：返回值带 `reason`（`no-credentials-service` / `no-credential-record` / `empty-key` / `empty-response` / `exception:…`），面板上直接显示"中心卡用了本地摘要：<原因>"。之前失败是静默退回机械摘要，看不出卡在哪。
+- 说明：`workspaceSummaryModel` 现在只是配置键，插件还没声明 Config schema，所以插件面板里看不到开关。下一步补 schema 才能在界面上勾。
+
 ## 0.8.23
 
 - 刷新中心卡真的连模型了：宿主通过 `ctx.credentials.resolve('DEEPSEEK_API_KEY')` 取用户自己的密钥（插件不读文件、不落盘、不写进上下文），直接请求 provider 的 `/chat/completions`，把这轮内容压成一段 150 字以内的 6 要素说明。

@@ -1198,8 +1198,9 @@ window.__ModuleLoader__.load({
         if (!sessionId) return;
         setRefreshing(true);
         api('workspace.summarize', { sessionId })
-          .then(() => {
-            wsPatch({ error: '' });
+          .then(result => {
+            const note = result && result.via === 'model' ? '' : '中心卡用了本地摘要：' + ((result && result.reason) || '未知原因');
+            wsPatch({ error: note });
             loadWorkspace(sessionId);
           })
           .catch(error => wsPatch({ error: error.message }))
