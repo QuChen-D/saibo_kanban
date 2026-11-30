@@ -853,19 +853,7 @@ window.__ModuleLoader__.load({
       return items;
     }
 
-    /** 开关状态记在浏览器里，默认展开。 */
-    function readOpenPref() {
-      try {
-        const raw = window.localStorage.getItem('saibo.workspace.open');
-        return raw === null ? true : raw === '1';
-      } catch { return true; }
-    }
-
-    function saveOpenPref(open) {
-      try { window.localStorage.setItem('saibo.workspace.open', open ? '1' : '0'); } catch { /* 存不下就算了 */ }
-    }
-
-    /** 工作区数据所有轮共一份；只有最新一轮负责渲染。 */
+    /** 工作区数据所有轮共一份；只有最新一轮负责渲染。默认展开，不记状态。 */
     const wsStore = {
       sessionId: '',
       data: null,
@@ -873,7 +861,7 @@ window.__ModuleLoader__.load({
       loading: false,
       loadedAt: 0,
       view: 'graph',
-      open: readOpenPref()
+      open: true
     };
     const wsListeners = new Set();
 
@@ -958,8 +946,10 @@ window.__ModuleLoader__.load({
 
       useEffect(() => {
         if (!sessionId) return;
+        // 换了会话就立刻取一次；只改 sessionId 不取会让首轮一直空着，等到下一轮才出现
         if (wsStore.sessionId !== sessionId) {
-          wsPatch({ sessionId, data: null, loadedAt: 0, error: '', open: false });
+          wsPatch({ sessionId, data: null, loadedAt: 0, error: '' });
+          loadWorkspace(sessionId);
           return;
         }
         if (!wsStore.data && !wsStore.loading) loadWorkspace(sessionId);
@@ -986,7 +976,6 @@ window.__ModuleLoader__.load({
       const toggle = useCallback(() => {
         const next = !wsStore.open;
         wsPatch({ open: next });
-        saveOpenPref(next);
         if (next && (!wsStore.data || Date.now() - wsStore.loadedAt > 20000)) loadWorkspace(sessionId);
       }, [sessionId]);
 

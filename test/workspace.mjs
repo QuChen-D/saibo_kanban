@@ -39,9 +39,16 @@ store.record({
 const messages = [
   { role: 'user', content: [{ type: 'text', text: '图谱里节点大小和距离怎么定？' }] },
   { role: 'assistant', content: [{ type: 'text', text: '按关联分归一化。' }] },
-  { role: 'user', content: [{ type: 'text', text: '工作区放哪儿？' }] },
+  // 真人消息后面会粘一段 system-reminder，不该进话题
+  {
+    role: 'user',
+    content: [{
+      type: 'text',
+      text: '工作区放哪儿？\n\n<system-reminder>\n当前是工作模式：可以使用项目与长期记忆\nCurrent working directory: C:\\work\n</system-reminder>'
+    }]
+  },
   { role: 'assistant', content: [{ type: 'text', text: '对话右侧浮层。' }] },
-  // 运行时会塞这种上下文块，不该被当成用户话题
+  // 整条都是运行时上下文的，直接跳过
   {
     role: 'user',
     content: [{

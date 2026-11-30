@@ -272,22 +272,22 @@ function recallTurn(ctx, store, args, settings) {
 }
 
 /**
- * 运行时会往会话里塞「Time sampled while preparing turn N / Current working directory …」
- * 这类上下文块。它们也是 user 角色消息，但不该拿来当话题。
+ * 运行时会往会话里追加上下文块——`<system-reminder>…`、`## Runtime context`、
+ * `Current working directory:`、`Time sampled while preparing turn …`。
+ * 它们挂在 user 角色消息里，但不该拿来当话题。
  */
-const RUNTIME_BLOCK = /\n?(?:##\s*Runtime context|Current working directory:|Current DSH file policy:|Time sampled while preparing turn)/i;
+const RUNTIME_TAIL = /(?:<system-reminder>|##\s*Runtime context|Current working directory:|Current DSH file policy:|Time sampled while preparing turn)[\s\S]*$/i;
+const RUNTIME_HEAD = /^(?:<system-reminder>|##\s*Runtime context|Current working directory:|Current DSH file policy:|Time sampled while preparing turn)/i;
 
 function cleanUserText(text) {
-  let out = String(text || '').trim();
-  const cut = out.search(RUNTIME_BLOCK);
-  if (cut > 0) out = out.slice(0, cut);
+  const out = String(text || '').replace(RUNTIME_TAIL, '');
   return out.replace(/\s+/g, ' ').trim();
 }
 
 function isRuntimeOnly(text) {
   const t = String(text || '').trim();
   if (!t) return true;
-  return /^(?:##\s*Runtime context|Current working directory:|Current DSH file policy:|Time sampled while preparing turn)/i.test(t);
+  return RUNTIME_HEAD.test(t);
 }
 
 /**
