@@ -8,6 +8,7 @@
 import { Store, defaultDataDir } from './store.js';
 import fs from 'node:fs';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { createTools } from './tools.js';
 import { normalizeKinds, BoardError, STATUSES, condenseBody } from './core.js';
 import { readXlsxBuffer } from './lib/xlsx.js';
@@ -757,8 +758,95 @@ const MERGE_PROMPT = [
   '不要写「用户 / 助手 / 这段对话」，也不要描述讨论过程；没有的元素直接省略，不要写「无」。'
 ].join('\n');
 
+const SESSION_FILE = 'session.v4.jsonl.zstd';
+const ZSTD_MAGIC = [0x28, 0xb5, 0x2f, 0xfd];
+
+function sessionsRoot(store) {
+  return path.join(path.dirname(store.dataDir), 'sessions');
+}
+
+/** 会话文件：<home>/sessions/<分组>/<sessionId>/session.v4.jsonl.zstd */
+function findSessionFile(store, sessionId) {
+  const root = sessionsRoot(store);
+  if (!fs.existsSync(root)) return '';
+  let groups = [];
+  try { groups = fs.readdirSync(root, { withFileTypes: true }); } catch { return ''; }
+  for (const group of groups) {
+    if (!group.isDirectory()) continue;
+    const candidate = path.join(root, group.name, sessionId, SESSION_FILE);
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  return '';
+}
+
+/** 会话文件是 zstd 多帧追加的，按魔数切开逐帧解。 */
+function decompressSession(file) {
+  const buf = fs.readFileSync(file);
+  const magicHit = index => buf[index] === ZSTD_MAGIC[0] && buf[index + 1] === ZSTD_MAGIC[1]
+    && buf[index + 2] === ZSTD_MAGIC[2] && buf[index + 3] === ZSTD_MAGIC[3];
+  let text = '';
+  let start = -1;
+  for (let i = 0; i < buf.length - 3; i += 1) {
+    if (!magicHit(i)) continue;
+    if (start >= 0) {
+      try { text += zlib.zstdDecompressSync(buf.subarray(start, i)).toString('utf8'); } catch { /* 坏帧跳过 */ }
+    }
+    start = i;
+  }
+  if (start >= 0) {
+    try { text += zlib.zstdDecompressSync(buf.subarray(start)).toString('utf8'); } catch { /* 坏帧跳过 */ }
+  }
+  return text;
+}
+
+function textOfContent(content) {
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return '';
+  return content.filter(part => part && part.type === 'text' && typeof part.text === 'string')
+    .map(part => part.text).join(String.fromCharCode(10));
+}
+
+/**
+ * 从会话文件读全程：deriveMessages 只给压缩后的窗口，前面的历史全在盘上。
+ * 压缩摘要本身跳过——它只是历史的一份残影，这里读的是原文。
+ */
+export function intentFromSessionFile(store, sessionId) {
+  const file = findSessionFile(store, sessionId);
+  if (!file) return null;
+  const text = decompressSession(file);
+  if (!text) return null;
+  const out = [];
+  for (const line of text.split(String.fromCharCode(10))) {
+    if (!line) continue;
+    let rec;
+    try { rec = JSON.parse(line); } catch { continue; }
+    if (rec.type !== 'user/message' && rec.type !== 'assistant/message') continue;
+    const content = (rec.data && rec.data.message && rec.data.message.content) || (rec.data && rec.data.content);
+    const body = textOfContent(content);
+    if (!body) continue;
+    if (body.trim().startsWith('This is an automatically generated checkpoint')) continue;
+    if (rec.type === 'user/message') {
+      if (isRuntimeOnly(body)) continue;
+      const clean = String(cleanUserText(body)).replace(/\s+/g, ' ').trim();
+      if (!clean) continue;
+      const prev = out[out.length - 1];
+      if (prev && prev.role === 'user' && prev.text === clean.slice(0, 400)) continue;
+      out.push({ role: 'user', text: clean.slice(0, 400) });
+      continue;
+    }
+    const prev = out[out.length - 1];
+    if (prev && prev.role === 'assistant') continue;
+    const clean = String(cleanUserText(body)).replace(/\s+/g, ' ').trim();
+    if (!clean) continue;
+    out.push({ role: 'assistant', text: firstSentenceOf(clean) });
+  }
+  return out.length ? out : null;
+}
+
 /** 这一段对话里，这个人说过的每一句 + 每轮助手的第一句。 */
-function intentLines(ctx, sessionId) {
+function intentLines(ctx, store, sessionId) {
+  const fromDisk = intentFromSessionFile(store, sessionId);
+  if (fromDisk && fromDisk.length) return fromDisk;
   const messages = sessionMessages(ctx, sessionId);
   const out = [];
   for (const message of messages) {
@@ -858,10 +946,10 @@ export async function summarizeWorkspace(ctx, store, turnState, args, settings) 
 
   const print = workspaceFingerprint(ctx, sessionId);
   const workspace = resolveWorkspace(store.dataDir, sessionId, print.hash, print.hint);
-  const lines = intentLines(ctx, sessionId);
+  const lines = intentLines(ctx, store, sessionId);
   if (!lines.length) throw new BoardError('NO_MESSAGES', '这段对话还没法读出内容');
 
-  const chunks = chunkLines(lines, 40);
+  const chunks = chunkLines(lines, 60);
   const useModel = !settings || settings.workspaceSummaryModel !== false;
   let what = '';
   let items = [];

@@ -1,3 +1,12 @@
+# 0.9.2
+
+- 根因不是提示词，是材料：`deriveMessages()` 只给**压缩之后的窗口**——这段对话盘上有 397 条用户消息，压缩后被折成 1 条摘要 + 73 条最近消息。0.9.0 和 0.9.1 我改的全是措辞，材料一行没换，所以刷出来的永远是「按用户纠正的两点重新梳理」。
+- 改成直接读会话文件拿全程：`$DSH_HOME/sessions/<分组>/<sessionId>/session.v4.jsonl.zstd`。zstd 多帧追加，按魔数切开逐帧解；取所有 `user/message` + 每轮第一条有正文的 `assistant/message`。
+- 压缩摘要（`This is an automatically generated checkpoint…`）跳过——它只是历史的残影，这里读的是原文。
+- 顺手修：助手消息的正文在 `data.message.content` 里，原来读的是 `data.content`，一条都没取到。
+- 分段改成 60 条用户消息一段：这段会话 219 条用户消息 → 4 段，总共 5 次调用。
+- 读不到会话文件才退回 `deriveMessages()`，不再假装读了全程。
+
 # 0.9.1
 
 - 0.9.0 刷出来的中心卡是一张「按用户纠正的两点重新梳理」——只说了最后两轮的事。三处修：
