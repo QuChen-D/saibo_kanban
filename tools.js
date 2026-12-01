@@ -6,7 +6,7 @@
  */
 import { DEFAULT_KINDS, STATUSES, BoardError } from './core.js';
 import { resolveWorkspace, newWorkspaceId, appendWorkspace } from './lib/workspaces.js';
-import { fingerprintOf } from './lib/fingerprint.js';
+import { fingerprintOf, fingerprintHintOf } from './lib/fingerprint.js';
 
 const text = value => [{ type: 'text', text: value }];
 
@@ -76,12 +76,17 @@ export function createTools(store, options = {}) {
         if (!title) throw new BoardError('NO_TITLE', '标题不能空');
         const dataDir = exec.store ? exec.store.dataDir : store.dataDir;
         let fingerprint = '';
+        let fingerprintHint = '';
         try {
           const sessions = exec && exec.agent && exec.agent.ctx ? exec.agent.ctx.get('sessions') : null;
           const session = sessions && sessions.get ? sessions.get(sessionId) : null;
-          if (session) fingerprint = fingerprintOf(session.deriveMessages());
+          if (session) {
+            const messages = session.deriveMessages();
+            fingerprint = fingerprintOf(messages);
+            fingerprintHint = fingerprintHintOf(messages);
+          }
         } catch { /* 取不到就退回按 id 找 */ }
-        const existing = resolveWorkspace(dataDir, sessionId, fingerprint);
+        const existing = resolveWorkspace(dataDir, sessionId, fingerprint, fingerprintHint);
         const now = new Date().toISOString();
         if (existing) {
           appendWorkspace(store.dataDir, {
@@ -99,6 +104,7 @@ export function createTools(store, options = {}) {
           sessions: [sessionId],
           docId: '',
           fingerprint,
+          fingerprintHint,
           rev: 1,
           createdAt: now,
           updatedAt: now

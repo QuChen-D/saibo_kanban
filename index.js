@@ -19,7 +19,7 @@ import { appendRecall, recallStats } from './lib/recall-log.js';
 import {
   workspaceForSession, listDrafts, appendWorkspace, readWorkspaces, newWorkspaceId, resolveWorkspace
 } from './lib/workspaces.js';
-import { fingerprintOf } from './lib/fingerprint.js';
+import { fingerprintOf, fingerprintHintOf } from './lib/fingerprint.js';
 
 export const inject = ['tools', 'webServer'];
 
@@ -211,7 +211,12 @@ function sessionMessages(ctx, sessionId) {
 
 /** 这段对话的指纹；取不到消息就返回空，认领那一步会跳过。 */
 function workspaceFingerprint(ctx, sessionId) {
-  try { return fingerprintOf(sessionMessages(ctx, sessionId)); } catch { return ''; }
+  try {
+    const messages = sessionMessages(ctx, sessionId);
+    return { hash: fingerprintOf(messages), hint: fingerprintHintOf(messages) };
+  } catch {
+    return { hash: '', hint: '' };
+  }
 }
 
 /** 取这一轮的用户消息 + 助手消息，供召回当查询。 */
@@ -391,7 +396,8 @@ export function workspaceView(ctx, store, turnState, args, settings) {
   const nodes = [...byId.values()].sort((a, b) => b.w - a.w);
 
   // 工作区：AI 写过的中心摘要就是中心卡；顺带保证草稿文档已经落盘
-  let workspace = resolveWorkspace(store.dataDir, sessionId, workspaceFingerprint(ctx, sessionId));
+  const print = workspaceFingerprint(ctx, sessionId);
+  let workspace = resolveWorkspace(store.dataDir, sessionId, print.hash, print.hint);
   if (workspace && !workspace.docId) {
     const docId = `d-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
     const body = [`# ${workspace.title}`, '', `> 草稿 · ${workspace.updatedAt || ''}`, '', workspace.summary || '', ''].join('\n');
@@ -756,8 +762,8 @@ export async function summarizeWorkspace(ctx, store, turnState, args, settings) 
     ? { ...baseSettings, workspaceLimit: Math.max(baseSettings.workspaceLimit, 30) }
     : { ...baseSettings, workspaceLimit: 30 };
   const view = workspaceView(ctx, store, turnState, { sessionId }, wide);
-  const fingerprint = workspaceFingerprint(ctx, sessionId);
-  const workspace = resolveWorkspace(store.dataDir, sessionId, fingerprint);
+  const print = workspaceFingerprint(ctx, sessionId);
+  const workspace = resolveWorkspace(store.dataDir, sessionId, print.hash, print.hint);
   const timeline = timelineFor(store, view, workspace);
   const timelineBody = timelineText(timeline);          // 喂模型的：设计、决策、坑
   const timelineFull = timelineText(timeline, true);    // 落在草稿里的：全量
@@ -843,7 +849,7 @@ export async function summarizeWorkspace(ctx, store, turnState, args, settings) 
   appendDocIndex(store.dataDir, { v: 1, id: docId, title, sessionId, time: now, bytes: summary.length, state: 'draft', note: '工作区草稿' });
   appendWorkspace(store.dataDir, {
     v: 1, id, title, summary, outline, state: 'draft', sessions: [sessionId], docId,
-    fingerprint, rev: 1, createdAt: now, updatedAt: now
+    fingerprint: print.hash, fingerprintHint: print.hint, rev: 1, createdAt: now, updatedAt: now
   });
   return { ok: true, id, title, summary, outline, via, reason };
 }
@@ -854,7 +860,8 @@ export function saveWorkspace(ctx, store, args) {
   const id = typeof args.id === 'string' ? args.id : '';
   let workspace = id ? readWorkspaces(store.dataDir).find(item => item.id === id) : null;
   if (!workspace && sessionId) {
-    workspace = resolveWorkspace(store.dataDir, sessionId, workspaceFingerprint(ctx, sessionId));
+    const print = workspaceFingerprint(ctx, sessionId);
+    workspace = resolveWorkspace(store.dataDir, sessionId, print.hash, print.hint);
   }
   if (!workspace) throw new BoardError('NO_WORKSPACE', '没有这个工作区');
 
