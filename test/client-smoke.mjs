@@ -103,7 +103,8 @@ ok('草稿箱真的去取数据', () => {
 });
 
 ok('工作区中心卡用摘要当正文', () => {
-  assert.match(source, /skw-self-goal/, '中心卡没有渲染摘要的容器');
+  assert.match(source, /skw-tip/, '没有悬浮提示：正文只能常驻显示，中心卡又会撑大');
+  assert.match(source, /onMouseEnter/, '卡片没有悬浮事件');
   assert.match(source, /data\.focus/, '中心卡没有读工作区摘要');
 });
 

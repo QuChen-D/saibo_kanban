@@ -897,9 +897,12 @@ window.__ModuleLoader__.load({
       .skw-self { position:absolute; display:flex; flex-direction:column; justify-content:center; gap:2px; padding:0 11px; background:linear-gradient(180deg,#fff,#f7f9ff); border:1px solid var(--dsw-alias-brand-primary,#2563eb); border-radius:12px; box-shadow:0 8px 24px rgba(37,99,235,.18); }
       .skw-self-top { display:flex; align-items:center; gap:6px; width:100%; }
       .skw-self-title { font-weight:650; font-size:12.5px; line-height:1.3; overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
-      .skw-self-sub { margin-left:21px; font-size:10.5px; color:var(--dsw-alias-label-secondary,#6b7280); }
-      .skw-self.focus { justify-content:flex-start; padding-top:9px; gap:3px; }
-      .skw-self-goal { font-size:11px; line-height:1.45; color:var(--dsw-alias-label-primary,#374151); overflow:hidden; display:-webkit-box; -webkit-line-clamp:5; -webkit-box-orient:vertical; }
+      .skw-self.focus { justify-content:center; padding-top:0; gap:2px; }
+      .skw-tip { position:absolute; z-index:6; background:var(--dsw-alias-bg-layer-1,#fff); border:1px solid var(--dsw-alias-border-l2,#d4d8e0); border-radius:10px; box-shadow:0 10px 26px rgba(16,24,40,.16); padding:9px 11px; pointer-events:none; }
+      .skw-tip-t { font-size:12.5px; font-weight:650; line-height:1.35; }
+      .skw-tip-b { margin-top:4px; font-size:11.5px; line-height:1.5; color:var(--dsw-alias-label-secondary,#4b5563); max-height:132px; overflow:hidden; white-space:pre-wrap; }
+      .skw-tip-b.empty { color:var(--dsw-alias-label-tertiary,#9aa1ad); }
+      .skw-tip-m { margin-top:6px; font-size:10.5px; color:var(--dsw-alias-label-tertiary,#9aa1ad); }
 
       .skw-node { position:absolute; display:flex; align-items:flex-start; gap:6px; padding:5px 13px 5px 7px; background:var(--dsw-alias-bg-layer-1,#fff); border:1px solid var(--dsw-alias-border-l2,#d4d8e0); border-radius:9px; box-shadow:0 1px 3px rgba(16,24,40,.05); cursor:pointer; transition:border-color .15s, box-shadow .15s; }
       .skw-node:hover { border-color:var(--dsw-alias-brand-primary,#2563eb); box-shadow:0 4px 14px rgba(16,24,40,.12); }
@@ -1150,6 +1153,7 @@ window.__ModuleLoader__.load({
       const [closed, setClosed] = useState(null);
       const [refreshing, setRefreshing] = useState(false);
       const [focusEdit, setFocusEdit] = useState(null);
+      const [hover, setHover] = useState(null);
       const [savingFocus, setSavingFocus] = useState(false);
       const noteTimer = useRef(null);
       const [size, setSize] = useState({ w: 640, h: 420 });
@@ -1313,11 +1317,9 @@ window.__ModuleLoader__.load({
         const sorted = others.slice().sort((a, b) => b.w - a.w);
         const isFocus = !!(center && center.isFocus);
         const centerW = isFocus
-          ? Math.min(380, Math.max(240, size.w * 0.5))
+          ? Math.min(260, Math.max(170, size.w * 0.3))
           : Math.min(230, Math.max(150, size.w * 0.26));
-        const centerH = isFocus
-          ? Math.min(190, Math.max(112, size.h * 0.44))
-          : 62;
+        const centerH = isFocus ? 52 : 62;
         const items = sorted.map(node => {
           const dim = nodeCard(node.w);
           return { node, w: dim.w, h: dim.h, x: 0, y: 0 };
@@ -1337,27 +1339,28 @@ window.__ModuleLoader__.load({
           center ? h('div', {
             className: 'skw-self',
             style: { left: cx - centerW / 2, top: cy - centerH / 2, width: centerW, height: centerH },
-            title: center.summary || center.title,
             onClick: () => {
               if (isFocus) {
                 setFocusEdit({ title: center.title, summary: center.summary || '' });
                 return;
               }
               setSelected(center.id === selected ? null : center.id);
-            }
+            },
+            onMouseEnter: () => setHover({
+              key: 'self',
+              title: center.title,
+              body: center.summary || '',
+              meta: isFocus
+                ? '工作区草稿' + (center.updatedAt ? ' · 整理于 ' + hhmm(center.updatedAt) : ' · 还没整理')
+                : (center.status === 'in_progress' ? '正在做' : center.changed ? '刚改的' : '最相关') + ' · ' + center.statusLabel,
+              x: cx, y: cy, w: centerW, h: centerH
+            }),
+            onMouseLeave: () => setHover(null)
           },
             h('div', { className: 'skw-self-top' },
               h('span', { className: 'skw-kb', style: { background: '#2563eb' } }, isFocus ? '草' : '做'),
               h('span', { className: 'skw-self-title' }, center.title)
-            ),
-            isFocus
-              ? h('div', { className: 'skw-self-goal' }, center.summary || '还没整理，点 ⟳ 让模型总结这段对话。')
-              : null,
-            h('div', { className: 'skw-self-sub' },
-              isFocus
-                ? '工作区草稿 · ' + (center.updatedAt ? '整理于 ' + hhmm(center.updatedAt) : '还没整理')
-                : (center.status === 'in_progress' ? '正在做' : center.changed ? '刚改的' : '最相关')
-                  + ' · ' + center.statusLabel)
+            )
           ) : null,
           items.map(it => h('div', {
             key: it.node.id,
@@ -1367,13 +1370,36 @@ window.__ModuleLoader__.load({
               width: it.w, height: it.h,
               borderRadius: it.node.w > 0.72 ? 10 : 8
             },
-            title: it.node.title,
-            onClick: () => setSelected(it.node.id === selected ? null : it.node.id)
+            onClick: () => setSelected(it.node.id === selected ? null : it.node.id),
+            onMouseEnter: () => setHover({
+              key: it.node.id,
+              title: it.node.title,
+              body: it.node.body || '',
+              meta: it.node.statusLabel + (it.node.scope ? ' · ' + it.node.scope : '') + (it.node.changed ? ' · 本轮改动' : ''),
+              x: it.x, y: it.y, w: it.w, h: it.h
+            }),
+            onMouseLeave: () => setHover(null)
           },
             h('span', { className: 'skw-kb', style: { background: KIND_COLOR[it.node.kind] || '#94a3b8' } }, KIND_CHAR[it.node.kind] || '卡'),
             h('span', { className: 'tx', style: { fontSize: nodeFont(it.node.w) } }, it.node.title),
             h('span', { className: 'skw-dot', style: { background: STATUS_COLOR[it.node.status] || '#9aa1ad' } })
-          ))
+          )),
+          hover ? (() => {
+            const tipW = Math.min(300, Math.max(220, size.w * 0.42));
+            const left = Math.max(8, Math.min(size.w - tipW - 8, hover.x - tipW / 2));
+            const above = hover.y - hover.h / 2 > 150;
+            const style = above
+              ? { left, width: tipW, top: hover.y - hover.h / 2 - 8, transform: 'translateY(-100%)' }
+              : { left, width: tipW, top: hover.y + hover.h / 2 + 8 };
+            const body = String(hover.body || '').trim();
+            return h('div', { className: 'skw-tip', style },
+              h('div', { className: 'skw-tip-t' }, hover.title),
+              body
+                ? h('div', { className: 'skw-tip-b' }, body.slice(0, 400))
+                : h('div', { className: 'skw-tip-b empty' }, '（没有正文）'),
+              hover.meta ? h('div', { className: 'skw-tip-m' }, hover.meta) : null
+            );
+          })() : null
         );
       };
 
