@@ -142,6 +142,10 @@ window.__ModuleLoader__.load({
       .sk-drafts { display:flex; flex-direction:column; gap:8px; max-width:720px; }
       .sk-draft-row { padding:10px 12px; border:1px solid var(--dsw-alias-border-l1,#e6e7eb); border-radius:9px; background:var(--dsw-alias-bg-layer-1,#fff); cursor:pointer; }
       .sk-draft-row:hover { border-color:var(--dsw-alias-border-l2,#c9ccd3); }
+      .sk-draft-row.editing { cursor:default; display:flex; flex-direction:column; gap:7px; }
+      .sk-draft-in { font:inherit; font-weight:600; padding:6px 8px; border:1px solid var(--dsw-alias-border-l1,#e6e7eb); border-radius:6px; }
+      .sk-draft-ta { font:inherit; font-size:12.5px; line-height:1.5; min-height:74px; padding:6px 8px; border:1px solid var(--dsw-alias-border-l1,#e6e7eb); border-radius:6px; resize:vertical; }
+      .sk-draft-acts { display:flex; gap:6px; }
       .sk-draft-t { font-size:13px; font-weight:600; }
       .sk-draft-s { margin-top:2px; font-size:12px; color:var(--dsw-alias-label-secondary,#6b7280); overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
       .sk-draft-m { margin-top:4px; font-size:11px; color:var(--dsw-alias-label-secondary,#6b7280); }
@@ -194,6 +198,8 @@ window.__ModuleLoader__.load({
       const [docTick, setDocTick] = useState(0);
       const [drafts, setDrafts] = useState([]);
       const [draftTick, setDraftTick] = useState(0);
+      const [draftEdit, setDraftEdit] = useState(null);
+      const [savingDraft, setSavingDraft] = useState(false);
       const fileRef = useRef(null);
       const toastTimer = useRef(null);
 
@@ -240,6 +246,21 @@ window.__ModuleLoader__.load({
           .catch(error => say(error.message))
           .finally(() => setDocBusy(false));
       }, [docSel, docBody, docBusy, say]);
+
+      const saveDraft = useCallback(() => {
+        if (!draftEdit || savingDraft) return;
+        setSavingDraft(true);
+        api('workspace.save', { id: draftEdit.id, title: draftEdit.title, summary: draftEdit.summary })
+          .then(() => { setSavingDraft(false); setDraftEdit(null); setDraftTick(v => v + 1); say('已保存'); })
+          .catch(error => { setSavingDraft(false); say(error.message); });
+      }, [draftEdit, savingDraft, say]);
+
+      const openDraftDoc = useCallback(docId => {
+        if (!docId) return;
+        setView('docs');
+        setDocTick(v => v + 1);
+        setTimeout(() => openDoc(docId), 60);
+      }, [openDoc]);
 
       const load = useCallback(async () => {
         try {
@@ -432,21 +453,42 @@ window.__ModuleLoader__.load({
               h('div', { className: 'sk-draft-tip' }, '工作区右上角的 ⟳ 会按这轮对话重新总结一张中心卡。'),
               h('div', { className: 'sk-draft-empty-t' }, '还没有工作区'),
               h('div', null, '告诉我要做什么，这段对话就会变成一个工作区——中间的卡片就是它。'))
-            : drafts.map(draft => h('div', {
-              key: draft.id,
-              className: 'sk-draft-row',
-              onClick: () => {
-                if (!draft.docId) return;
-                setView('docs');
-                setDocTick(v => v + 1);
-                setTimeout(() => openDoc(draft.docId), 60);
-              }
-            },
-              h('div', { className: 'sk-draft-t' }, draft.title || draft.id),
-              h('div', { className: 'sk-draft-s' }, (draft.summary || '').slice(0, 120)),
-              h('div', { className: 'sk-draft-m' },
-                (draft.updatedAt ? new Date(draft.updatedAt).toLocaleString() : '') + ' · ' + draft.id)
-            ))
+            : drafts.map(draft => (draftEdit && draftEdit.id === draft.id)
+              ? h('div', { key: draft.id, className: 'sk-draft-row editing' },
+                h('input', {
+                  className: 'sk-draft-in',
+                  value: draftEdit.title,
+                  placeholder: '标题',
+                  onChange: e => setDraftEdit({ ...draftEdit, title: e.target.value })
+                }),
+                h('textarea', {
+                  className: 'sk-draft-ta',
+                  value: draftEdit.summary,
+                  placeholder: '摘要：这件事是什么、做到哪一步',
+                  onChange: e => setDraftEdit({ ...draftEdit, summary: e.target.value })
+                }),
+                h('div', { className: 'sk-draft-acts' },
+                  h('button', {
+                    className: 'sk-btn primary',
+                    disabled: savingDraft,
+                    onClick: saveDraft
+                  }, savingDraft ? '保存中…' : '保存'),
+                  h('button', { className: 'sk-btn', onClick: () => setDraftEdit(null) }, '取消'),
+                  draft.docId
+                    ? h('button', { className: 'sk-btn', onClick: () => openDraftDoc(draft.docId) }, '打开文档')
+                    : null
+                )
+              )
+              : h('div', {
+                key: draft.id,
+                className: 'sk-draft-row',
+                onClick: () => setDraftEdit({ id: draft.id, title: draft.title || '', summary: draft.summary || '' })
+              },
+                h('div', { className: 'sk-draft-t' }, draft.title || draft.id),
+                h('div', { className: 'sk-draft-s' }, (draft.summary || '').slice(0, 120)),
+                h('div', { className: 'sk-draft-m' },
+                  (draft.updatedAt ? new Date(draft.updatedAt).toLocaleString() : '') + ' · ' + draft.id)
+              ))
         );
       } else if (view === 'docs') {
         content = h('div', { className: 'sk-docs' },
@@ -1107,6 +1149,8 @@ window.__ModuleLoader__.load({
       const [closing, setClosing] = useState(false);
       const [closed, setClosed] = useState(null);
       const [refreshing, setRefreshing] = useState(false);
+      const [focusEdit, setFocusEdit] = useState(null);
+      const [savingFocus, setSavingFocus] = useState(false);
       const noteTimer = useRef(null);
       const [size, setSize] = useState({ w: 640, h: 420 });
       const canvasRef = useRef(null);
@@ -1234,6 +1278,14 @@ window.__ModuleLoader__.load({
       }, [sessionId]);
 
 
+      const saveFocus = useCallback(() => {
+        if (!focusEdit || savingFocus) return;
+        setSavingFocus(true);
+        api('workspace.save', { sessionId, title: focusEdit.title, summary: focusEdit.summary })
+          .then(() => { setSavingFocus(false); setFocusEdit(null); loadWorkspace(sessionId); wsPatch({ note: '草稿已保存' }); })
+          .catch(error => { setSavingFocus(false); wsPatch({ note: error.message }); });
+      }, [focusEdit, savingFocus, sessionId]);
+
       const finishWorkspace = useCallback(mode => {
         if (closing || closed) return;
         setClosing(true);
@@ -1283,7 +1335,13 @@ window.__ModuleLoader__.load({
             className: 'skw-self',
             style: { left: cx - centerW / 2, top: cy - centerH / 2, width: centerW, height: centerH },
             title: center.summary || center.title,
-            onClick: isFocus ? undefined : () => setSelected(center.id === selected ? null : center.id)
+            onClick: () => {
+              if (isFocus) {
+                setFocusEdit({ title: center.title, summary: center.summary || '' });
+                return;
+              }
+              setSelected(center.id === selected ? null : center.id);
+            }
           },
             h('div', { className: 'skw-self-top' },
               h('span', { className: 'skw-kb', style: { background: '#2563eb' } }, isFocus ? '草' : '做'),
@@ -1346,6 +1404,27 @@ window.__ModuleLoader__.load({
       );
 
       const sheet = () => {
+        if (focusEdit) {
+          return h('div', { className: 'skw-sheet' },
+            h('div', { className: 'k' }, '编辑中心卡 · 草稿'),
+            h('div', { className: 'skw-edit' },
+              h('input', {
+                value: focusEdit.title,
+                placeholder: '标题',
+                onChange: e => setFocusEdit({ ...focusEdit, title: e.target.value })
+              }),
+              h('textarea', {
+                value: focusEdit.summary,
+                placeholder: '摘要：这件事是什么、做到哪一步、下一步',
+                onChange: e => setFocusEdit({ ...focusEdit, summary: e.target.value })
+              }),
+              h('div', { className: 'skw-acts' },
+                h('button', { className: 'skw-b primary', disabled: savingFocus, onClick: saveFocus }, savingFocus ? '保存中…' : '保存'),
+                h('button', { className: 'skw-b', onClick: () => setFocusEdit(null) }, '取消')
+              )
+            )
+          );
+        }
         if (!focus) return null;
         if (editing && editing.id === focus.id) {
           return h('div', { className: 'skw-sheet' },

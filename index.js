@@ -16,7 +16,7 @@ import {
   buildIndex, searchIndex, hitView, buildInjectText, estimateTokens, displayTerms
 } from './lib/recall.js';
 import { appendRecall, recallStats } from './lib/recall-log.js';
-import { workspaceForSession, listDrafts, appendWorkspace } from './lib/workspaces.js';
+import { workspaceForSession, listDrafts, appendWorkspace, readWorkspaces, newWorkspaceId } from './lib/workspaces.js';
 
 export const inject = ['tools', 'webServer'];
 
@@ -159,6 +159,9 @@ async function dispatch(ctx, store, settings, turnState, method, args) {
     }
     case 'workspace.summarize': {
       return summarizeWorkspace(ctx, store, turnState, args, settings);
+    }
+    case 'workspace.save': {
+      return saveWorkspace(store, args);
     }
     case 'drafts.list': {
       return { drafts: listDrafts(store.dataDir) };
@@ -579,9 +582,10 @@ function mechanicalSummary(view) {
 }
 
 const SUMMARY_PROMPT = [
-  '你在帮一个看板插件整理"这段对话正在做什么"。',
-  '输出一段中文，150 字以内，用人话把这几件事讲清楚：做什么、为什么、谁来做、什么时候、在哪、怎么做。',
-  '不要列字段名，不要小标题，不要 markdown，只输出这一段话。'
+  '你在给一个看板插件写工作区摘要。',
+  '写成一段摘要：直接说这件事是什么、做到哪一步、下一步要做什么。',
+  '不要出现「这段对话」「用户要求」「助手」「本轮」这类旁白视角，不要描述对话本身。',
+  '不要列字段名，不要小标题，不要 markdown，只输出这一段。120 字以内。'
 ].join('\n');
 
 /** 取最近若干条消息拼成上下文文本。 */
@@ -681,6 +685,34 @@ export async function summarizeWorkspace(ctx, store, turnState, args, settings) 
     v: 1, id, title, summary, state: 'draft', sessions: [sessionId], docId, rev: 1, createdAt: now, updatedAt: now
   });
   return { ok: true, id, title, summary, via, reason };
+}
+
+/** 人手改草稿：标题 + 摘要，两个地方（草稿箱、中心卡）都走这里。 */
+export function saveWorkspace(store, args) {
+  const sessionId = typeof args.sessionId === 'string' ? args.sessionId : '';
+  const id = typeof args.id === 'string' ? args.id : '';
+  let workspace = id ? readWorkspaces(store.dataDir).find(item => item.id === id) : null;
+  if (!workspace && sessionId) workspace = workspaceForSession(store.dataDir, sessionId);
+  if (!workspace) throw new BoardError('NO_WORKSPACE', '没有这个工作区');
+
+  const title = typeof args.title === 'string' && args.title.trim()
+    ? args.title.trim().slice(0, 120)
+    : workspace.title;
+  const summary = typeof args.summary === 'string'
+    ? args.summary.trim()
+    : (workspace.summary || '');
+  const now = new Date().toISOString();
+  const docId = workspace.docId || '';
+  if (docId) writeDocFile(store.dataDir, docId, ('# ' + title + '\n\n> 草稿 · ' + now + '\n\n' + summary + '\n'));
+  if (docId) {
+    appendDocIndex(store.dataDir, {
+      v: 1, id: docId, title,
+      sessionId: (Array.isArray(workspace.sessions) && workspace.sessions[0]) || sessionId,
+      time: now, bytes: summary.length, state: 'draft', note: '工作区草稿'
+    });
+  }
+  appendWorkspace(store.dataDir, { ...workspace, title, summary, docId, updatedAt: now, rev: (workspace.rev || 1) + 1 });
+  return { ok: true, id: workspace.id, title, summary, docId, updatedAt: now };
 }
 
 export function closeWorkspace(ctx, store, turnState, args, settings) {

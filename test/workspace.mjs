@@ -8,7 +8,10 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 import { Store } from '../store.js';
 import { normalizeKinds } from '../core.js';
-import { workspaceView, closeWorkspace, listDocs, getDoc, saveDocBody } from '../index.js';
+import {
+  workspaceView, closeWorkspace, listDocs, getDoc, saveDocBody, summarizeWorkspace, saveWorkspace
+} from '../index.js';
+import { workspaceForSession, appendWorkspace } from '../lib/workspaces.js';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'saibo-kanban-ws-'));
 const kinds = normalizeKinds(['task', 'decision', 'pitfall', 'design']);
@@ -166,6 +169,41 @@ await ok('转待办：写一条待办记录', () => {
   const out = closeWorkspace(ctx, store, turnState, { sessionId: 's1', mode: 'todo' }, {});
   assert.equal(out.mode, 'todo');
   assert.equal(out.item.status, 'todo');
+});
+
+await ok('刷新：没有模型时退回机械摘要，并落一条草稿', async () => {
+  const dir2 = fs.mkdtempSync(path.join(os.tmpdir(), 'saibo-kanban-draft-'));
+  const store2 = new Store({ dataDir: dir2, kinds }).load();
+  const out = await summarizeWorkspace(ctx, store2, new Map(), { sessionId: 's1' }, { workspaceSummaryModel: false });
+  assert.equal(out.via, 'local');
+  assert.ok(out.summary.length > 0);
+  const ws = workspaceForSession(dir2, 's1');
+  assert.ok(ws, '要落一条工作区');
+  assert.equal(ws.state, 'draft');
+  assert.ok(ws.docId, '草稿要有 md');
+  const doc = getDoc(dir2, ws.docId);
+  assert.ok(doc.body.includes(out.summary), 'md 正文就是摘要');
+});
+
+await ok('手改草稿：标题和摘要都写进台账和 md', () => {
+  const dir3 = fs.mkdtempSync(path.join(os.tmpdir(), 'saibo-kanban-save-'));
+  const store3 = new Store({ dataDir: dir3, kinds }).load();
+  const now = new Date().toISOString();
+  appendWorkspace(dir3, {
+    v: 1, id: 'w-test', title: '旧标题', summary: '旧摘要', state: 'draft',
+    sessions: ['s1'], docId: 'd-test', rev: 1, createdAt: now, updatedAt: now
+  });
+  const saved = saveWorkspace(store3, { id: 'w-test', title: '改过的标题', summary: '改过的摘要' });
+  assert.equal(saved.title, '改过的标题');
+  const ws = workspaceForSession(dir3, 's1');
+  assert.equal(ws.title, '改过的标题');
+  assert.equal(ws.summary, '改过的摘要');
+  assert.equal(ws.rev, 2, '改一次要涨修订号');
+  const doc = getDoc(dir3, ws.docId);
+  assert.ok(doc.body.includes('# 改过的标题'), 'md 标题跟着改');
+  assert.ok(doc.body.includes('改过的摘要'), 'md 正文跟着改');
+  // 只给 id 也能改；不存在的 id 要报错
+  assert.throws(() => saveWorkspace(store3, { id: 'w-nope', title: 'x' }), /没有这个工作区/);
 });
 
 console.log(passed + ' 项通过 · 数据目录 ' + dir);
