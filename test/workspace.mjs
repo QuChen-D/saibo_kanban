@@ -12,6 +12,7 @@ import {
   workspaceView, closeWorkspace, listDocs, getDoc, saveDocBody, summarizeWorkspace, saveWorkspace, timelineFor, chunkLines, parseNorthStar
 } from '../index.js';
 import { workspaceForSession, appendWorkspace, readWorkspaces } from '../lib/workspaces.js';
+import { pendingMessages, writeSummary } from '../lib/compact.js';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'saibo-kanban-ws-'));
 const kinds = normalizeKinds(['task', 'decision', 'pitfall', 'design']);
@@ -281,6 +282,50 @@ await ok('不同的对话（开头不同）不会被认到别人的草稿', asyn
   const a = await summarizeWorkspace(anyCtx, store6, new Map(), { sessionId: 'a' }, { workspaceSummaryModel: false });
   const b = await summarizeWorkspace(otherCtx, store6, new Map(), { sessionId: 'b' }, { workspaceSummaryModel: false });
   assert.notEqual(b.id, a.id, '不同的对话必须是不同的草稿');
+});
+
+await ok('已经有压缩版：直接拿摘要出中心卡，不再重新压', async () => {
+  const dir7 = fs.mkdtempSync(path.join(os.tmpdir(), 'saibo-kanban-cache-'));
+  const store7 = new Store({ dataDir: dir7, kinds }).load();
+  const summary = [
+    '## Primary Request and Intent',
+    '- 做一个 AI 与人共用的赛博看板插件，能当跨对话的记忆',
+    '## Key Technical Concepts',
+    '- JSONL 追加台账',
+    '## Files and Code',
+    '(none)',
+    '## Errors and Fixes',
+    '(none)',
+    '## Pending Jobs',
+    '(none)',
+    '## Current Work',
+    '(none)',
+    '## Next Step',
+    '(none)',
+    '## Critical Context',
+    '- 每次编辑都要能回滚'
+  ].join(String.fromCharCode(10));
+  writeSummary(dir7, 's1', { cursorSeq: 4, source: 'context', summary });
+
+  const out = await summarizeWorkspace(ctx, store7, new Map(), { sessionId: 's1' }, { workspaceSummaryModel: false });
+  assert.equal(out.via, 'cache', '走了缓存就该说走了缓存');
+  assert.ok(out.what.includes('赛博看板'), '标题要从「这个人要什么」那节来，实际：' + out.what);
+  assert.ok(out.content.includes('跨对话'), '内容要从那一节来');
+  assert.ok(!out.content.includes('JSONL'), '后面的节不能混进中心卡');
+});
+
+await ok('增量：只把游标后面的新话拿去压，旧的不重发', () => {
+  const cached = { cursorSeq: 3, source: 'disk' };
+  const all = [
+    { seq: 1, role: 'user', text: '旧' },
+    { seq: 3, role: 'user', text: '也旧' },
+    { seq: 4, role: 'user', text: '新的' }
+  ];
+  const fresh = pendingMessages(cached, 'disk', all);
+  assert.equal(fresh.length, 1);
+  assert.equal(fresh[0].text, '新的');
+  assert.equal(pendingMessages(cached, 'context', all).length, 3, '来源不同时游标不算数，宁可重压一次');
+  assert.equal(pendingMessages(null, 'disk', all).length, 3, '没有缓存就全量');
 });
 
 console.log(passed + ' 项通过 · 数据目录 ' + dir);

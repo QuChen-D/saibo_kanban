@@ -21,6 +21,9 @@ import {
   workspaceForSession, listDrafts, appendWorkspace, readWorkspaces, newWorkspaceId, resolveWorkspace
 } from './lib/workspaces.js';
 import { fingerprintOf, fingerprintHintOf } from './lib/fingerprint.js';
+import {
+  compactMessages, intentSection, pendingMessages, readSummary, writeSummary
+} from './lib/compact.js';
 
 export const inject = ['tools', 'webServer'];
 
@@ -590,8 +593,12 @@ function renderDoc({ title, view, related, changed }) {
 
 
 
-/** 调一次模型；失败只回原因，不抛。 */
-async function callModel({ base, model, key, system, user, timeoutMs }) {
+/**
+ * 调一次模型；失败只回原因，不抛。
+ * maxTokens 要按用途给：写中心卡几百 token 够，压摘要得给足——模型先思考，
+ * 给少了它把额度全花在思考上，content 是空的，看起来就像「模型没回答」。
+ */
+async function callModel({ base, model, key, system, user, timeoutMs, maxTokens }) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs || 30000);
   try {
@@ -601,7 +608,7 @@ async function callModel({ base, model, key, system, user, timeoutMs }) {
       body: JSON.stringify({
         model,
         temperature: 0.3,
-        max_tokens: 4000,
+        max_tokens: Number.isFinite(maxTokens) && maxTokens > 0 ? maxTokens : 4000,
         messages: [
           { role: 'system', content: system },
           { role: 'user', content: user }
@@ -612,14 +619,17 @@ async function callModel({ base, model, key, system, user, timeoutMs }) {
     const raw = await response.text();
     let data = null;
     try { data = JSON.parse(raw); } catch { data = null; }
-    const text = data && data.choices && data.choices[0] && data.choices[0].message
-      ? String(data.choices[0].message.content || '').trim()
-      : '';
-    if (text) return { text, reason: '' };
-    if (!response.ok) return { text: '', reason: 'http' + response.status + ':' + raw.slice(0, 200) };
-    return { text: '', reason: 'shape:' + raw.slice(0, 200) };
+    const choice = data && data.choices && data.choices[0] ? data.choices[0] : null;
+    const message = choice && choice.message ? choice.message : null;
+    const text = message ? String(message.content || '').trim() : '';
+    const finish = choice && choice.finish_reason ? String(choice.finish_reason) : '';
+    if (text) return { text, reason: '', finish };
+    if (!response.ok) return { text: '', reason: 'http' + response.status + ':' + raw.slice(0, 200), finish };
+    if (finish === 'length') return { text: '', reason: 'max-tokens', finish };
+    if (message && message.reasoning_content) return { text: '', reason: 'only-reasoning', finish };
+    return { text: '', reason: 'shape:' + raw.slice(0, 200), finish };
   } catch (error) {
-    return { text: '', reason: 'exception:' + (error && error.message ? error.message : 'unknown') };
+    return { text: '', reason: 'exception:' + (error && error.message ? error.message : 'unknown'), finish: '' };
   } finally {
     clearTimeout(timer);
   }
@@ -721,23 +731,22 @@ export function timelineText(cards, includeChores) {
   return lines;
 }
 
-/** 刷新中心卡：优先调一次模型（用用户自己的凭证），失败退回机械摘要。 */
-const SEED_PROMPT = [
-  '这是这段对话最早的一段。用人话说清楚这个人要做什么；5W1H 里有就写，没有就不写。',
+/**
+ * 压缩摘要写完之后，才写中心卡。
+ *
+ * 「不写实现手段」这句是这条链路里最要紧的一句：摘要的 Current Work / Critical Context
+ * 里全是这一轮怎么做（建什么文件夹、压多少、花几毛钱）。不明确挡掉，卡片就会写成
+ * 「这一轮在改什么」——那就不是北极星了。
+ */
+const CARD_PROMPT = [
+  '据此写出这段对话的中心卡。',
+  '中心卡写这个东西是什么、给谁用、为什么这么定。',
+  '不写实现手段：怎么缓存、怎么压缩、花多少钱、文件夹叫什么、现在到哪个版本、下一步做什么，都不写。',
+  '少说废话，多说人话。',
   '输出两行：',
-  '标题：一句话',
+  '标题：一句话，说清要做成什么',
   '内容：一段话'
-].join('\n');
-
-const STEP_PROMPT = [
-  '当前北极星：……（标题和内容）',
-  '',
-  '下面是后来的一段。没变就只输出「没变」；有补充或调整，就在标题和内容上一起改；变动很大就重新写。',
-  '要改的时候输出两行：',
-  '标题：一句话',
-  '内容：一段话',
-  '用人话说，5W1H 里有就写，没有就不写。'
-].join('\n');
+].join(String.fromCharCode(10));
 
 const LF = String.fromCharCode(10);
 
@@ -767,13 +776,6 @@ export function parseNorthStar(text) {
   out.what = out.what.trim();
   out.content = out.content.trim();
   return out;
-}
-
-function isUnchanged(text) {
-  const body = String(text || '').trim();
-  if (!body) return true;
-  if (body.startsWith('没变')) return true;
-  return !parseNorthStar(body).what;
 }
 
 const SESSION_FILE = 'session.v4.jsonl.zstd';
@@ -825,14 +827,16 @@ function textOfContent(content) {
 }
 
 /**
- * 从会话文件读全程：deriveMessages 只给压缩后的窗口，前面的历史全在盘上。
- * 压缩摘要本身跳过——它只是历史的一份残影，这里读的是原文。
+ * 全文：用户原话原样 + 助手正文原样，带 record seq 方便下次只取增量。
+ *
+ * 不要思考、工具调用、工具结果——这个会话里它们占了 95.7% 的字，
+ * 对「这个人到底要干什么」几乎没有贡献，却会把压缩成本抬十倍。
  */
-export function intentFromSessionFile(store, sessionId) {
+export function conversationFromSessionFile(store, sessionId) {
   const file = findSessionFile(store, sessionId);
-  if (!file) return null;
+  if (!file) return [];
   const text = decompressSession(file);
-  if (!text) return null;
+  if (!text) return [];
   const out = [];
   for (const line of text.split(LF)) {
     if (!line) continue;
@@ -843,61 +847,45 @@ export function intentFromSessionFile(store, sessionId) {
     const body = textOfContent(content);
     if (!body) continue;
     if (body.trim().startsWith('This is an automatically generated checkpoint')) continue;
-    if (rec.type === 'user/message') {
-      if (isRuntimeOnly(body)) continue;
-      const clean = String(cleanUserText(body)).replace(/\s+/g, ' ').trim();
-      if (!clean) continue;
-      const prev = out[out.length - 1];
-      if (prev && prev.role === 'user' && prev.text === clean.slice(0, 400)) continue;
-      out.push({ role: 'user', text: clean.slice(0, 400) });
+    const role = rec.type === 'user/message' ? 'user' : 'assistant';
+    if (role === 'user' && isRuntimeOnly(body)) continue;
+    const clean = String(cleanUserText(body)).trim();
+    if (!clean) continue;
+    const prev = out[out.length - 1];
+    if (prev && prev.role === role) {
+      prev.text += LF + clean;
+      prev.seq = Number(rec.seq) || prev.seq;
       continue;
     }
-    const prev = out[out.length - 1];
-    if (prev && prev.role === 'assistant') continue;
-    const clean = String(cleanUserText(body)).replace(/\s+/g, ' ').trim();
-    if (!clean) continue;
-    out.push({ role: 'assistant', text: firstSentenceOf(clean) });
+    out.push({ seq: Number(rec.seq) || 0, role, text: clean });
   }
-  return out.length ? out : null;
+  return out;
 }
 
-
-/** 这一段对话里，这个人说过的每一句 + 每轮助手的第一句。 */
-function intentLines(ctx, store, sessionId) {
-  const fromDisk = intentFromSessionFile(store, sessionId);
-  if (fromDisk && fromDisk.length) return fromDisk;
+/**
+ * 会话全文。优先读盘：运行时那份只剩压缩后的窗口，前面的历史全在盘上。
+ * 盘上没有（测试、或会话还没落盘）才退回运行时那份，游标按序号算。
+ */
+export function conversationOf(ctx, store, sessionId) {
+  const fromDisk = conversationFromSessionFile(store, sessionId);
+  if (fromDisk.length) return { source: 'disk', messages: fromDisk };
   const messages = sessionMessages(ctx, sessionId);
   const out = [];
   for (const message of messages) {
     if (!message) continue;
     const raw = messageText(message);
     if (!raw) continue;
-    if (message.role === 'user') {
-      if (isRuntimeOnly(raw)) continue;
-      const text = String(cleanUserText(raw)).replace(/\s+/g, ' ').trim();
-      if (!text) continue;
-      out.push({ role: 'user', text: text.slice(0, 400) });
-      continue;
-    }
-    if (message.role !== 'assistant') continue;
-    const prev = out[out.length - 1];
-    if (prev && prev.role === 'assistant') continue;
-    const text = String(cleanUserText(raw)).replace(/\s+/g, ' ').trim();
-    if (!text) continue;
-    out.push({ role: 'assistant', text: firstSentenceOf(text) });
+    const role = message.role === 'user' ? 'user' : message.role === 'assistant' ? 'assistant' : '';
+    if (!role) continue;
+    if (role === 'user' && isRuntimeOnly(raw)) continue;
+    const clean = String(cleanUserText(raw)).trim();
+    if (!clean) continue;
+    out.push({ seq: out.length + 1, role, text: clean });
   }
-  return out;
+  return { source: 'context', messages: out };
 }
 
-function firstSentenceOf(text) {
-  const marks = '。！？.!?';
-  const head = String(text).slice(0, 120);
-  for (let i = 0; i < head.length; i += 1) {
-    if (marks.includes(head[i])) return head.slice(0, i + 1).trim();
-  }
-  return head.slice(0, 90).trim();
-}
-
+/** 分段工具留着给外部用；生成链路已经改成先压后写，不再按段滚。 */
 export function chunkLines(lines, perChunk) {
   const size = Number.isFinite(perChunk) && perChunk > 0 ? perChunk : 60;
   const chunks = [];
@@ -912,10 +900,6 @@ export function chunkLines(lines, perChunk) {
   return chunks.length ? chunks : [[]];
 }
 
-function renderChunk(lines) {
-  return lines.map(line => (line.role === 'user' ? '用户：' : '助手：') + line.text).join(LF);
-}
-
 function fallbackSeed(lines) {
   for (let i = lines.length - 1; i >= 0; i -= 1) {
     if (lines[i] && lines[i].role === 'user' && lines[i].text) return lines[i].text.slice(0, 60);
@@ -926,68 +910,135 @@ function fallbackSeed(lines) {
 function renderCardDoc(what, content, now) {
   return ['# ' + what, '', '> 草稿 · ' + now, '', content, ''].join(LF);
 }
+/**
+ * 摆给模型看的只有「这个人要什么」那一节。
+ * Critical Context 里有真规矩，但更多是这一轮的实现决定，给了就会往卡里漏。
+ */
+function renderCardMaterial(summary) {
+  const intent = intentSection(summary);
+  if (intent) return '这个人提的要求：' + LF + intent;
+  return String(summary || '');
+}
+
+/** 没模型时的兜底：从摘要的「要什么」那节里拿第一句当标题。 */
+function cardFromSummary(summary) {
+  const intent = intentSection(summary);
+  if (!intent) return null;
+  const bullets = intent.split(LF).map(line => line.replace(/^[-*]\s*/, '').trim()).filter(Boolean);
+  const what = (bullets[0] || '').replace(/^["「]|["」]$/g, '').slice(0, 80);
+  if (!what) return null;
+  return { what, content: intent.slice(0, 600) };
+}
+
 export async function summarizeWorkspace(ctx, store, turnState, args, settings) {
   const sessionId = typeof args.sessionId === 'string' ? args.sessionId : '';
   if (!sessionId) throw new BoardError('NO_SESSION', '缺少会话 id');
 
   const print = workspaceFingerprint(ctx, sessionId);
   const workspace = resolveWorkspace(store.dataDir, sessionId, print.hash, print.hint);
-  const lines = intentLines(ctx, store, sessionId);
+  const conversation = conversationOf(ctx, store, sessionId);
+  const lines = conversation.messages;
   if (!lines.length) throw new BoardError('NO_MESSAGES', '这段对话还没法读出内容');
 
-  const perChunk = Number.isFinite(settings && settings.workspaceChunk) ? settings.workspaceChunk : 60;
-  const chunks = chunkLines(lines, perChunk);
+  // 增量：会话文件只追加，seq 单调往上，从上次压到的位置往后接着压
+  const cached = readSummary(store.dataDir, sessionId);
+  const fresh = pendingMessages(cached, conversation.source, lines);
+  const lastSeq = lines[lines.length - 1].seq;
+
   const useModel = !settings || settings.workspaceSummaryModel !== false;
-  let state = null;
-  let via = 'local';
+  let summary = cached && cached.summary ? cached.summary : '';
+  let via = cached ? 'cache' : 'local';
   let reason = '';
+  let summarized = 0;
+  let reused = Boolean(cached && cached.summary && !fresh.length);
+
+  let key = '';
+  let base = (settings && settings.workspaceSummaryBaseUrl) || 'https://api.deepseek.com';
+  let model = (settings && settings.workspaceSummaryModelName) || 'deepseek-chat';
 
   if (useModel) {
+    const credentials = ctx.get('credentials');
+    const resolved = credentials && typeof credentials.resolve === 'function'
+      ? await credentials.resolve('DEEPSEEK_API_KEY')
+      : null;
+    key = resolved && resolved.value ? String(resolved.value) : '';
+    if (!credentials) reason = 'no-credentials-service';
+    else if (!resolved) reason = 'no-credential-record';
+    else if (!key) reason = 'empty-key';
+  }
+
+  // 只有真的有新话才重压；没有新增量就用盘上那一版，一分钱不花
+  if (useModel && key && fresh.length) {
     try {
-      const credentials = ctx.get('credentials');
-      const resolved = credentials && typeof credentials.resolve === 'function'
-        ? await credentials.resolve('DEEPSEEK_API_KEY')
-        : null;
-      const key = resolved && resolved.value ? String(resolved.value) : '';
-      if (!credentials) reason = 'no-credentials-service';
-      else if (!resolved) reason = 'no-credential-record';
-      else if (!key) reason = 'empty-key';
-      if (key) {
-        const base = (settings && settings.workspaceSummaryBaseUrl) || 'https://api.deepseek.com';
-        const model = (settings && settings.workspaceSummaryModelName) || 'deepseek-chat';
-        const steps = [];
-        for (let i = 0; i < chunks.length; i += 1) {
-          const user = i === 0
-            ? renderChunk(chunks[i])
-            : ['当前北极星：', '标题：' + state.what, '内容：' + state.content, '', renderChunk(chunks[i])].join(LF);
-          const out = await callModel({
-            base, model, key, timeoutMs: 60000,
-            system: i === 0 ? SEED_PROMPT : STEP_PROMPT,
-            user
-          });
-          if (!out.text) { reason = out.reason || 'empty-step'; break; }
-          steps.push(i + 1);
-          if (i > 0 && isUnchanged(out.text)) continue;
-          const parsed = parseNorthStar(out.text);
-          if (!parsed.what) { reason = 'shape:' + String(out.text).slice(0, 160); break; }
-          state = parsed;
-        }
-        if (state && steps.length === chunks.length) { via = 'model'; reason = ''; }
+      const folded = await compactMessages({
+        prior: summary,
+        messages: fresh,
+        maxChars: Number.isFinite(settings && settings.workspaceCompactChars) ? settings.workspaceCompactChars : 200000,
+        timeoutMs: 240000,
+        call: input => callModel({
+          base, model, key, system: input.system, user: input.user,
+          timeoutMs: input.timeoutMs, maxTokens: 16000
+        })
+      });
+      summarized = folded.segments;
+      if (folded.ok) {
+        summary = folded.summary;
+        via = 'model';
+        reason = '';
+        reused = false;
+        writeSummary(store.dataDir, sessionId, {
+          sessionId,
+          workspaceId: workspace ? workspace.id : '',
+          source: conversation.source,
+          cursorSeq: lastSeq,
+          summary,
+          segments: (cached && Number(cached.segments) ? Number(cached.segments) : 0) + summarized,
+          chars: summary.length
+        });
+      } else {
+        reason = 'compact:' + folded.reason;
       }
     } catch (error) {
-      reason = 'exception:' + (error && error.message ? error.message : 'unknown');
+      reason = 'compact-exception:' + (error && error.message ? error.message : 'unknown');
     }
   }
+
+  // 摘要有了，才写中心卡
+  let state = null;
+  let cardVia = 'local';
+  if (useModel && key && summary) {
+    try {
+      const out = await callModel({
+        base, model, key, timeoutMs: 60000,
+        system: CARD_PROMPT,
+        user: renderCardMaterial(summary)
+      });
+      if (out.text) {
+        const parsed = parseNorthStar(out.text);
+        if (parsed.what) { state = parsed; cardVia = 'model'; }
+        else reason = reason || ('shape:' + String(out.text).slice(0, 160));
+      } else {
+        reason = reason || (out.reason || 'empty-card');
+      }
+    } catch (error) {
+      reason = reason || ('card-exception:' + (error && error.message ? error.message : 'unknown'));
+    }
+  }
+  if (!state && summary) state = cardFromSummary(summary);
 
   const now = new Date().toISOString();
 
   // 生成失败时：已有北极星就原样保留，不拿垃圾覆盖它
   if (!state) {
     if (workspace && workspace.what) {
-      return { ok: true, id: workspace.id, what: workspace.what, content: workspace.content || '', via: 'local', reason, kept: true };
+      return {
+        ok: true, id: workspace.id, what: workspace.what, content: workspace.content || '',
+        via: 'local', card: 'local', reason, kept: true, reused
+      };
     }
     state = { what: fallbackSeed(lines), content: '' };
     via = 'local';
+    cardVia = 'local';
   }
 
   const docId = (workspace && workspace.docId)
@@ -1017,7 +1068,10 @@ export async function summarizeWorkspace(ctx, store, turnState, args, settings) 
     });
   }
   appendWorkspace(store.dataDir, record);
-  return { ok: true, id: record.id, what: state.what, content: state.content, via, reason, chunks: chunks.length };
+  return {
+    ok: true, id: record.id, what: state.what, content: state.content, via, card: cardVia, reason,
+    segments: summarized, cursorSeq: lastSeq, reused
+  };
 }
 
 /** 人手改草稿：标题 + 摘要，两个地方（草稿箱、中心卡）都走这里。 */

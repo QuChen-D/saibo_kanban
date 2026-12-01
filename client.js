@@ -1268,13 +1268,14 @@ window.__ModuleLoader__.load({
         setRefreshing(true);
         api('workspace.summarize', { sessionId })
           .then(result => {
-            const usedModel = !!(result && result.via === 'model');
-            const lines = usedModel && result.outline
-              ? String(result.outline).split('\n').filter(line => /^\s*\d+[.、]/.test(line)).length
-              : 0;
-            const note = usedModel
-              ? '模型逐条梳理 ' + lines + ' 条 · ' + hhmm(new Date().toISOString())
-              : '只用了本地摘要：' + ((result && result.reason) || '未知原因');
+            const usedModel = !!(result && (result.card === 'model' || result.via === 'model'));
+            let head = '只用了本地摘要：' + ((result && result.reason) || '未知原因');
+            if (usedModel) {
+              head = result.reused
+                ? '沿用上次的压缩版，只重写了卡片'
+                : '重新压了 ' + ((result && result.segments) || 0) + ' 段，再写卡片';
+            }
+            const note = head + ' · ' + hhmm(new Date().toISOString());
             wsPatch({ note });
             loadWorkspace(sessionId);
             if (noteTimer.current) clearTimeout(noteTimer.current);
