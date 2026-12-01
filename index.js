@@ -581,13 +581,54 @@ function mechanicalSummary(view) {
   return lines.join('\n');
 }
 
-const SUMMARY_PROMPT = [
-  '你在给一个看板插件写工作区中心卡。',
-  '给你的是一件事的条目清单，已经按时间从最早排到最晚，后面附最近的对话。',
-  '先按顺序一条条读下来，理出这件事的来龙去脉（最早要解决什么、中间怎么变、为什么变），再写中心卡。',
-  '中心卡这样写：第一句说这件事是什么；然后按时间讲它怎么一步步走到现在；最后一句说下一步。',
-  '300 字以内，可以分几段。不要编号、不要小标题、不要「这段对话 / 用户要求 / 助手 / 本轮」这类旁白。'
+const OUTLINE_PROMPT = [
+  '你在给一个看板插件梳理一件事的来龙去脉。',
+  '给你的是这件事的条目，按时间从最早排到最晚。',
+  '按顺序一条一条过，每条输出一行：编号. 日期 · 这张卡说了什么或决定了什么，为什么，相对前一条推进了什么。',
+  '每条 60 字以内；一条都不要跳过，一条都不要合并。只输出这些行，不要开场白。'
 ].join('\n');
+
+const SUMMARY_PROMPT = [
+  '你在写一个工作区中心卡。',
+  '前面是这件事按时间从最早到最晚的逐条梳理，最后是最近的对话，用来看现在在干什么。',
+  '写一段 300 字以内的中心卡：第一句说这件事是什么、要解决什么；然后按时间讲它怎么一步步走到现在；最后一句说现在卡在哪、下一步是什么。',
+  '可以分几段。不要编号、不要小标题，不要出现「这段对话 / 用户要求 / 助手 / 本轮」这类旁白。'
+].join('\n');
+
+/** 调一次模型；失败只回原因，不抛。 */
+async function callModel({ base, model, key, system, user, timeoutMs }) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs || 30000);
+  try {
+    const response = await fetch(base.replace(/\/$/, '') + '/chat/completions', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: 'Bearer ' + key },
+      body: JSON.stringify({
+        model,
+        temperature: 0.3,
+        max_tokens: 4000,
+        messages: [
+          { role: 'system', content: system },
+          { role: 'user', content: user }
+        ]
+      }),
+      signal: controller.signal
+    });
+    const raw = await response.text();
+    let data = null;
+    try { data = JSON.parse(raw); } catch { data = null; }
+    const text = data && data.choices && data.choices[0] && data.choices[0].message
+      ? String(data.choices[0].message.content || '').trim()
+      : '';
+    if (text) return { text, reason: '' };
+    if (!response.ok) return { text: '', reason: 'http' + response.status + ':' + raw.slice(0, 200) };
+    return { text: '', reason: 'shape:' + raw.slice(0, 200) };
+  } catch (error) {
+    return { text: '', reason: 'exception:' + (error && error.message ? error.message : 'unknown') };
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 /** 取最近若干条消息拼成上下文文本。 */
 function transcriptFor(ctx, sessionId, limit) {
@@ -599,7 +640,7 @@ function transcriptFor(ctx, sessionId, limit) {
     if (!message || (message.role !== 'user' && message.role !== 'assistant')) continue;
     const text = cleanUserText(messageText(message));
     if (!text) continue;
-    picked.push((message.role === 'user' ? '用户：' : '助手：') + text.slice(0, 600));
+    picked.push((message.role === 'user' ? '用户：' : '助手：') + text.slice(0, 1600));
   }
   return picked.reverse().join('\n\n');
 }
@@ -698,6 +739,7 @@ export async function summarizeWorkspace(ctx, store, turnState, args, settings) 
   const timeline = timelineFor(store, view, workspace);
   const timelineBody = timelineText(timeline);
   let summary = '';
+  let outline = '';
   let via = 'local';
   let reason = '';
 
@@ -715,38 +757,30 @@ export async function summarizeWorkspace(ctx, store, turnState, args, settings) 
       if (key) {
         const base = (settings && settings.workspaceSummaryBaseUrl) || 'https://api.deepseek.com';
         const model = (settings && settings.workspaceSummaryModelName) || 'deepseek-chat';
-        const context = [
-          '这件事的条目，按时间从最早到最晚：',
-          timelineBody || '（还没有条目）',
-          '',
-          '最近的对话：',
-          transcriptFor(ctx, sessionId, 24) || '（没有取到对话）'
-        ].join('\n');
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 25000);
-        const response = await fetch(base.replace(/\/$/, '') + '/chat/completions', {
-          method: 'POST',
-          headers: { 'content-type': 'application/json', authorization: 'Bearer ' + key },
-          body: JSON.stringify({
-            model,
-            temperature: 0.3,
-            messages: [
-              { role: 'system', content: SUMMARY_PROMPT },
-              { role: 'user', content: context }
-            ]
-          }),
-          signal: controller.signal
-        }).finally(() => clearTimeout(timer));
-
-        const raw = await response.text();
-        let data = null;
-        try { data = JSON.parse(raw); } catch { data = null; }
-        const text = data && data.choices && data.choices[0] && data.choices[0].message
-          ? String(data.choices[0].message.content || '').trim()
-          : '';
-        if (text) { summary = text; via = 'model'; reason = ''; }
-        else if (!response.ok) reason = 'http' + response.status + ':' + raw.slice(0, 200);
-        else reason = 'shape:' + raw.slice(0, 200);
+        // 第一步：从最早的一条开始，逐条梳理
+        const first = await callModel({
+          base, model, key, timeoutMs: 30000,
+          system: OUTLINE_PROMPT,
+          user: ['这件事的条目，按时间从最早到最晚：', timelineBody || '（还没有条目）'].join('\n')
+        });
+        if (first.text) outline = first.text;
+        else reason = first.reason;
+        // 第二步：拿梳理稿当底，写中心卡
+        if (outline) {
+          const second = await callModel({
+            base, model, key, timeoutMs: 30000,
+            system: SUMMARY_PROMPT,
+            user: [
+              '这件事的逐条梳理（按时间从最早到最晚）：',
+              outline,
+              '',
+              '最近的对话（只用来判断现在在干什么）：',
+              transcriptFor(ctx, sessionId, 6) || '（没有取到对话）'
+            ].join('\n')
+          });
+          if (second.text) { summary = second.text; via = 'model'; reason = ''; }
+          else reason = second.reason;
+        }
       }
     } catch (error) {
       summary = '';
@@ -764,7 +798,11 @@ export async function summarizeWorkspace(ctx, store, turnState, args, settings) 
     '',
     summary,
     '',
-    '## 时间线',
+    '## 梳理（按时间从早到晚）',
+    '',
+    outline || '（这次没调模型，只有下面的原始条目）',
+    '',
+    '## 原始条目',
     '',
     timelineBody || '（还没有条目）'
   ].join('\n') + '\n');
@@ -772,8 +810,8 @@ export async function summarizeWorkspace(ctx, store, turnState, args, settings) 
   if (existing) {
     const docId = existing.docId || ('d-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5));
     writeDoc(existing.title, docId);
-    appendWorkspace(store.dataDir, { ...existing, summary, docId, updatedAt: now, rev: (existing.rev || 1) + 1 });
-    return { ok: true, id: existing.id, title: existing.title, summary, via, reason };
+    appendWorkspace(store.dataDir, { ...existing, summary, outline, docId, updatedAt: now, rev: (existing.rev || 1) + 1 });
+    return { ok: true, id: existing.id, title: existing.title, summary, outline, via, reason };
   }
   const id = newWorkspaceId();
   const docId = 'd-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
@@ -781,9 +819,9 @@ export async function summarizeWorkspace(ctx, store, turnState, args, settings) 
   writeDoc(title, docId);
   appendDocIndex(store.dataDir, { v: 1, id: docId, title, sessionId, time: now, bytes: summary.length, state: 'draft', note: '工作区草稿' });
   appendWorkspace(store.dataDir, {
-    v: 1, id, title, summary, state: 'draft', sessions: [sessionId], docId, rev: 1, createdAt: now, updatedAt: now
+    v: 1, id, title, summary, outline, state: 'draft', sessions: [sessionId], docId, rev: 1, createdAt: now, updatedAt: now
   });
-  return { ok: true, id, title, summary, via, reason };
+  return { ok: true, id, title, summary, outline, via, reason };
 }
 
 /** 人手改草稿：标题 + 摘要，两个地方（草稿箱、中心卡）都走这里。 */

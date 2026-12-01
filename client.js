@@ -1265,8 +1265,11 @@ window.__ModuleLoader__.load({
         api('workspace.summarize', { sessionId })
           .then(result => {
             const usedModel = !!(result && result.via === 'model');
+            const lines = usedModel && result.outline
+              ? String(result.outline).split('\n').filter(line => /^\s*\d+[.、]/.test(line)).length
+              : 0;
             const note = usedModel
-              ? '已用模型重写 · ' + hhmm(new Date().toISOString())
+              ? '模型逐条梳理 ' + lines + ' 条 · ' + hhmm(new Date().toISOString())
               : '只用了本地摘要：' + ((result && result.reason) || '未知原因');
             wsPatch({ note });
             loadWorkspace(sessionId);
@@ -1497,7 +1500,7 @@ window.__ModuleLoader__.load({
             h('button', {
               className: 'skw-icon',
               disabled: refreshing,
-              title: refreshing ? '模型整理中…' : '刷新中心卡：让模型读这段对话，重写成一张中心卡',
+              title: refreshing ? '模型整理中（先逐条梳理，再写卡）…' : '刷新中心卡：按时间从最早的条目逐条梳理，再写一张中心卡',
               onClick: () => refreshFocus()
             }, refreshing ? '…' : '⟳'),
             h('span', { className: 'skw-grow' }),
