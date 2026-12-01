@@ -5,7 +5,8 @@
  * 物理删除只用于「这条本身搞错了」；不用了请改状态或用 board_supersede。
  */
 import { DEFAULT_KINDS, STATUSES, BoardError } from './core.js';
-import { workspaceForSession, newWorkspaceId, appendWorkspace } from './lib/workspaces.js';
+import { resolveWorkspace, newWorkspaceId, appendWorkspace } from './lib/workspaces.js';
+import { fingerprintOf } from './lib/fingerprint.js';
 
 const text = value => [{ type: 'text', text: value }];
 
@@ -73,7 +74,14 @@ export function createTools(store, options = {}) {
         const title = String(args.title || '').trim();
         const summary = String(args.summary || '').trim();
         if (!title) throw new BoardError('NO_TITLE', '标题不能空');
-        const existing = workspaceForSession(exec.store ? exec.store.dataDir : store.dataDir, sessionId);
+        const dataDir = exec.store ? exec.store.dataDir : store.dataDir;
+        let fingerprint = '';
+        try {
+          const sessions = exec && exec.agent && exec.agent.ctx ? exec.agent.ctx.get('sessions') : null;
+          const session = sessions && sessions.get ? sessions.get(sessionId) : null;
+          if (session) fingerprint = fingerprintOf(session.deriveMessages());
+        } catch { /* 取不到就退回按 id 找 */ }
+        const existing = resolveWorkspace(dataDir, sessionId, fingerprint);
         const now = new Date().toISOString();
         if (existing) {
           appendWorkspace(store.dataDir, {
@@ -90,6 +98,7 @@ export function createTools(store, options = {}) {
           state: 'draft',
           sessions: [sessionId],
           docId: '',
+          fingerprint,
           rev: 1,
           createdAt: now,
           updatedAt: now

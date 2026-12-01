@@ -11,7 +11,7 @@ import { normalizeKinds } from '../core.js';
 import {
   workspaceView, closeWorkspace, listDocs, getDoc, saveDocBody, summarizeWorkspace, saveWorkspace, timelineFor
 } from '../index.js';
-import { workspaceForSession, appendWorkspace } from '../lib/workspaces.js';
+import { workspaceForSession, appendWorkspace, readWorkspaces } from '../lib/workspaces.js';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'saibo-kanban-ws-'));
 const kinds = normalizeKinds(['task', 'decision', 'pitfall', 'design']);
@@ -207,7 +207,7 @@ await ok('手改草稿：标题和摘要都写进台账和 md', () => {
     v: 1, id: 'w-test', title: '旧标题', summary: '旧摘要', state: 'draft',
     sessions: ['s1'], docId: 'd-test', rev: 1, createdAt: now, updatedAt: now
   });
-  const saved = saveWorkspace(store3, { id: 'w-test', title: '改过的标题', summary: '改过的摘要' });
+  const saved = saveWorkspace(ctx, store3, { id: 'w-test', title: '改过的标题', summary: '改过的摘要' });
   assert.equal(saved.title, '改过的标题');
   const ws = workspaceForSession(dir3, 's1');
   assert.equal(ws.title, '改过的标题');
@@ -217,7 +217,48 @@ await ok('手改草稿：标题和摘要都写进台账和 md', () => {
   assert.ok(doc.body.includes('# 改过的标题'), 'md 标题跟着改');
   assert.ok(doc.body.includes('改过的摘要'), 'md 正文跟着改');
   // 只给 id 也能改；不存在的 id 要报错
-  assert.throws(() => saveWorkspace(store3, { id: 'w-nope', title: 'x' }), /没有这个工作区/);
+  assert.throws(() => saveWorkspace(ctx, store3, { id: 'w-nope', title: 'x' }), /没有这个工作区/);
+});
+
+await ok('会话换了 id：按指纹认回同一份草稿，不新建', async () => {
+  const dir5 = fs.mkdtempSync(path.join(os.tmpdir(), 'saibo-kanban-claim-'));
+  const store5 = new Store({ dataDir: dir5, kinds }).load();
+  const anySession = {
+    get(name) {
+      if (name !== 'sessions') return null;
+      // 同一段对话，换了 id：消息完全一样
+      return { get: id => ({ id, deriveMessages: () => messages }) };
+    }
+  };
+  const first = await summarizeWorkspace(anySession, store5, new Map(), { sessionId: 's-first' }, { workspaceSummaryModel: false });
+  const again = await summarizeWorkspace(anySession, store5, new Map(), { sessionId: 's-after-restart' }, { workspaceSummaryModel: false });
+  assert.equal(again.id, first.id, '换 id 后必须还是同一份工作区');
+  const ws = workspaceForSession(dir5, 's-after-restart');
+  assert.equal(ws.id, first.id, '新会话要能按指纹认领');
+  assert.equal(ws.docId, workspaceForSession(dir5, 's-first').docId, 'docId 不能变');
+  const drafts = readWorkspaces(dir5).filter(w => (w.state || 'draft') === 'draft');
+  assert.equal(drafts.length, 1, '不能多出第二份草稿');
+});
+
+await ok('不同的对话（开头不同）不会被认到别人的草稿', async () => {
+  const dir6 = fs.mkdtempSync(path.join(os.tmpdir(), 'saibo-kanban-claim2-'));
+  const store6 = new Store({ dataDir: dir6, kinds }).load();
+  const anyCtx = {
+    get(name) {
+      if (name !== 'sessions') return null;
+      return { get: id => ({ id, deriveMessages: () => messages }) };
+    }
+  };
+  const other = [{ role: 'user', content: [{ type: 'text', text: '另一件事：统计上周的下载量' }] }];
+  const otherCtx = {
+    get(name) {
+      if (name !== 'sessions') return null;
+      return { get: id => ({ id, deriveMessages: () => other }) };
+    }
+  };
+  const a = await summarizeWorkspace(anyCtx, store6, new Map(), { sessionId: 'a' }, { workspaceSummaryModel: false });
+  const b = await summarizeWorkspace(otherCtx, store6, new Map(), { sessionId: 'b' }, { workspaceSummaryModel: false });
+  assert.notEqual(b.id, a.id, '不同的对话必须是不同的草稿');
 });
 
 console.log(passed + ' 项通过 · 数据目录 ' + dir);
