@@ -583,15 +583,15 @@ function mechanicalSummary(view) {
 
 const OUTLINE_PROMPT = [
   '你在给一个看板插件梳理一件事的来龙去脉。',
-  '给你的是这件事的条目，按时间从最早排到最晚。',
-  '按顺序一条一条过，每条输出一行：编号. 日期 · 这张卡说了什么或决定了什么，为什么，相对前一条推进了什么。',
-  '每条 60 字以内；一条都不要跳过，一条都不要合并。只输出这些行，不要开场白。'
+  '给你的是这件事的条目——它们是设计理念、一次次设计变更、以及踩过的坑，按时间从最早排到最晚。',
+  '按顺序一条一条过，每条输出一行：编号. 日期 · 这条原来是什么想法，为什么改（或被坑），改成了什么。',
+  '每条 80 字以内；一条都不要跳过，一条都不要合并。只输出这些行，不要开场白。'
 ].join('\n');
 
 const SUMMARY_PROMPT = [
   '你在写一个工作区中心卡。',
   '前面是这件事按时间从最早到最晚的逐条梳理，最后是最近的对话，用来看现在在干什么。',
-  '写一段 300 字以内的中心卡：第一句说这件事是什么、要解决什么；然后按时间讲它怎么一步步走到现在；最后一句说现在卡在哪、下一步是什么。',
+  '写一段 300 字以内的中心卡，用人话讲设计：第一句说这件事是什么、要解决什么；然后按时间讲设计怎么变的、每次为什么变、踩了什么坑；最后一句说现在定成什么样、还差什么。',
   '可以分几段。不要编号、不要小标题，不要出现「这段对话 / 用户要求 / 助手 / 本轮」这类旁白。'
 ].join('\n');
 
@@ -716,14 +716,27 @@ export function timelineFor(store, view, workspace) {
   return cards.slice(0, 60);
 }
 
-export function timelineText(cards) {
-  return cards.map((card, index) => {
+/** 「0.8.28: 修了xxx」这种是修复清单，不是设计也不是过程，别喂给模型。 */
+function isChore(card) {
+  const title = String((card && card.title) || '');
+  return (card && card.kind) === 'task' && /^0\.\d/.test(title);
+}
+
+export function timelineText(cards, includeChores) {
+  const ideas = includeChores ? cards : cards.filter(card => !isChore(card));
+  const chores = cards.length - cards.filter(card => isChore(card)).length;
+  const lines = ideas.map((card, index) => {
     const when = cardWhen(card).slice(0, 10);
     const state = card.statusLabel || STATUS_LABEL.get(card.status) || card.status || '';
-    const scope = card.scope ? ' · ' + card.scope : '';
-    const body = String(card.body || '').replace(/\s+/g, ' ').slice(0, 110);
-    return (index + 1) + '. ' + when + ' · ' + state + scope + ' · ' + card.title + (body ? '：' + body : '');
+    const kind = card.kind === 'decision' ? '决策' : card.kind === 'pitfall' ? '坑' : card.kind === 'design' ? '设计' : '';
+    const head = [state, kind, card.scope].filter(Boolean).join(' · ');
+    const body = String(card.body || '').replace(/\s+/g, ' ').slice(0, 180);
+    return (index + 1) + '. ' + when + ' · ' + head + ' · ' + card.title + (body ? '：' + body : '');
   }).join('\n');
+  if (!includeChores && chores > 0) {
+    return lines + '\n（另有 ' + chores + ' 次按版本号的修复，属于工程细节，没有列在这里）';
+  }
+  return lines;
 }
 
 /** 刷新中心卡：优先调一次模型（用用户自己的凭证），失败退回机械摘要。 */
@@ -737,7 +750,8 @@ export async function summarizeWorkspace(ctx, store, turnState, args, settings) 
   const view = workspaceView(ctx, store, turnState, { sessionId }, wide);
   const workspace = workspaceForSession(store.dataDir, sessionId);
   const timeline = timelineFor(store, view, workspace);
-  const timelineBody = timelineText(timeline);
+  const timelineBody = timelineText(timeline);          // 喂模型的：设计、决策、坑
+  const timelineFull = timelineText(timeline, true);    // 落在草稿里的：全量
   let summary = '';
   let outline = '';
   let via = 'local';
@@ -804,7 +818,7 @@ export async function summarizeWorkspace(ctx, store, turnState, args, settings) 
     '',
     '## 原始条目',
     '',
-    timelineBody || '（还没有条目）'
+    timelineFull || '（还没有条目）'
   ].join('\n') + '\n');
 
   if (existing) {
