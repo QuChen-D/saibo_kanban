@@ -899,7 +899,7 @@ window.__ModuleLoader__.load({
       .skw-self-title { font-weight:650; font-size:12.5px; line-height:1.3; overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
       .skw-self-sub { margin-left:21px; font-size:10.5px; color:var(--dsw-alias-label-secondary,#6b7280); }
       .skw-self.focus { justify-content:flex-start; padding-top:9px; gap:3px; }
-      .skw-self-goal { font-size:11px; line-height:1.45; color:var(--dsw-alias-label-primary,#374151); overflow:hidden; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; }
+      .skw-self-goal { font-size:11px; line-height:1.45; color:var(--dsw-alias-label-primary,#374151); overflow:hidden; display:-webkit-box; -webkit-line-clamp:5; -webkit-box-orient:vertical; }
 
       .skw-node { position:absolute; display:flex; align-items:flex-start; gap:6px; padding:5px 13px 5px 7px; background:var(--dsw-alias-bg-layer-1,#fff); border:1px solid var(--dsw-alias-border-l2,#d4d8e0); border-radius:9px; box-shadow:0 1px 3px rgba(16,24,40,.05); cursor:pointer; transition:border-color .15s, box-shadow .15s; }
       .skw-node:hover { border-color:var(--dsw-alias-brand-primary,#2563eb); box-shadow:0 4px 14px rgba(16,24,40,.12); }
@@ -1313,7 +1313,7 @@ window.__ModuleLoader__.load({
           ? Math.min(380, Math.max(240, size.w * 0.5))
           : Math.min(230, Math.max(150, size.w * 0.26));
         const centerH = isFocus
-          ? Math.min(140, Math.max(92, size.h * 0.34))
+          ? Math.min(190, Math.max(112, size.h * 0.44))
           : 62;
         const items = sorted.map(node => {
           const dim = nodeCard(node.w);

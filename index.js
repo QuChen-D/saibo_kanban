@@ -566,14 +566,14 @@ function renderDoc({ title, view, related, changed }) {
  */
 /** 机械摘要：关联卡片按时间排。模型没开或失败时用它兜底。 */
 function mechanicalSummary(view) {
-  const nodes = (view.nodes || []).slice().sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
+  const nodes = (view.nodes || []).slice().sort((a, b) => String(a.createdAt || a.updatedAt || '').localeCompare(String(b.createdAt || b.updatedAt || '')));
   const lines = [];
   if (view.topic) lines.push('在聊：' + view.topic);
   if (nodes.length === 0) {
     lines.push('看板上还没有和这段相关的条目。');
   } else {
-    lines.push('相关 ' + nodes.length + ' 条，按时间从新到旧：');
-    for (const node of nodes.slice(0, 8)) {
+    lines.push('这件事相关的 ' + nodes.length + ' 条，按时间从早到晚：');
+    for (const node of nodes.slice(0, 12)) {
       const when = String(node.updatedAt || '').slice(0, 10);
       lines.push('- ' + node.title + '（' + node.statusLabel + (node.scope ? ' · ' + node.scope : '') + (when ? ' · ' + when : '') + '）');
     }
@@ -582,10 +582,11 @@ function mechanicalSummary(view) {
 }
 
 const SUMMARY_PROMPT = [
-  '你在给一个看板插件写工作区摘要。',
-  '写成一段摘要：直接说这件事是什么、做到哪一步、下一步要做什么。',
-  '不要出现「这段对话」「用户要求」「助手」「本轮」这类旁白视角，不要描述对话本身。',
-  '不要列字段名，不要小标题，不要 markdown，只输出这一段。120 字以内。'
+  '你在给一个看板插件写工作区中心卡。',
+  '给你的是一件事的条目清单，已经按时间从最早排到最晚，后面附最近的对话。',
+  '先按顺序一条条读下来，理出这件事的来龙去脉（最早要解决什么、中间怎么变、为什么变），再写中心卡。',
+  '中心卡这样写：第一句说这件事是什么；然后按时间讲它怎么一步步走到现在；最后一句说下一步。',
+  '300 字以内，可以分几段。不要编号、不要小标题、不要「这段对话 / 用户要求 / 助手 / 本轮」这类旁白。'
 ].join('\n');
 
 /** 取最近若干条消息拼成上下文文本。 */
@@ -603,11 +604,99 @@ function transcriptFor(ctx, sessionId, limit) {
   return picked.reverse().join('\n\n');
 }
 
+const OWNER_RE = /归属[：:]\s*(w-[a-z0-9]+)/i;
+
+function cardWhen(card) {
+  return String(card.createdAt || card.updatedAt || '');
+}
+
+/**
+ * "这件事"的范围：先看归属到本工作区的卡和本轮改动落在哪个范围，
+ * 都没有才退回收回里最靠前的几条。范围定下来，时间线就只取这个范围的卡，
+ * 否则召回会把别的项目的卡混进来（之前 G14 建表、G3 工作流全混进看板的时间线）。
+ */
+function workspaceScope(store, view, workspace) {
+  const id = workspace ? workspace.id : '';
+  const counts = new Map();
+  const bump = card => {
+    const scope = String((card && card.scope) || '').trim();
+    if (!scope) return;
+    counts.set(scope, (counts.get(scope) || 0) + 1);
+  };
+  if (id) {
+    for (const item of store.items.values()) {
+      if (!item || item.mergedInto || item.archived) continue;
+      const match = OWNER_RE.exec(String(item.body || ''));
+      if (match && match[1] === id) bump(item);
+    }
+  }
+  for (const card of view.changes || []) bump(card);
+  if (counts.size === 0) {
+    for (const card of (view.nodes || []).slice(0, 6)) bump(card);
+  }
+  let best = '';
+  let bestCount = 0;
+  for (const [scope, count] of counts) {
+    if (count > bestCount) { best = scope; bestCount = count; }
+  }
+  return best;
+}
+
+/**
+ * 这件事的卡：同范围的 + 归属到本工作区的 + 本轮改的，去重后按时间从早到晚排。
+ * 中心卡要的是"来龙去脉"，所以顺序是时间，不是相关度。
+ */
+export function timelineFor(store, view, workspace) {
+  const id = workspace ? workspace.id : '';
+  const byId = new Map();
+  const push = card => {
+    if (!card || !card.id || byId.has(card.id)) return;
+    byId.set(card.id, card);
+  };
+  const scope = workspaceScope(store, view, workspace);
+  if (scope) {
+    for (const item of store.items.values()) {
+      if (!item || item.mergedInto || item.archived) continue;
+      if (String(item.scope || '').trim() === scope) push(item);
+    }
+  }
+  if (id) {
+    for (const item of store.items.values()) {
+      if (!item || item.mergedInto || item.archived) continue;
+      const match = OWNER_RE.exec(String(item.body || ''));
+      if (match && match[1] === id) push(item);
+    }
+  }
+  for (const node of view.changes || []) push(node);
+  if (byId.size === 0) {
+    for (const node of view.nodes || []) push(node);
+  }
+  const cards = [...byId.values()].sort((a, b) => cardWhen(a).localeCompare(cardWhen(b)));
+  return cards.slice(0, 60);
+}
+
+export function timelineText(cards) {
+  return cards.map((card, index) => {
+    const when = cardWhen(card).slice(0, 10);
+    const state = card.statusLabel || STATUS_LABEL.get(card.status) || card.status || '';
+    const scope = card.scope ? ' · ' + card.scope : '';
+    const body = String(card.body || '').replace(/\s+/g, ' ').slice(0, 110);
+    return (index + 1) + '. ' + when + ' · ' + state + scope + ' · ' + card.title + (body ? '：' + body : '');
+  }).join('\n');
+}
+
 /** 刷新中心卡：优先调一次模型（用用户自己的凭证），失败退回机械摘要。 */
 export async function summarizeWorkspace(ctx, store, turnState, args, settings) {
   const sessionId = typeof args.sessionId === 'string' ? args.sessionId : '';
   if (!sessionId) throw new BoardError('NO_SESSION', '缺少会话 id');
-  const view = workspaceView(ctx, store, turnState, { sessionId }, settings || {});
+  const baseSettings = settings || {};
+  const wide = Number.isFinite(baseSettings.workspaceLimit)
+    ? { ...baseSettings, workspaceLimit: Math.max(baseSettings.workspaceLimit, 30) }
+    : { ...baseSettings, workspaceLimit: 30 };
+  const view = workspaceView(ctx, store, turnState, { sessionId }, wide);
+  const workspace = workspaceForSession(store.dataDir, sessionId);
+  const timeline = timelineFor(store, view, workspace);
+  const timelineBody = timelineText(timeline);
   let summary = '';
   let via = 'local';
   let reason = '';
@@ -627,11 +716,11 @@ export async function summarizeWorkspace(ctx, store, turnState, args, settings) 
         const base = (settings && settings.workspaceSummaryBaseUrl) || 'https://api.deepseek.com';
         const model = (settings && settings.workspaceSummaryModelName) || 'deepseek-chat';
         const context = [
-          '对话片段：',
-          transcriptFor(ctx, sessionId, 24) || '（没有取到对话）',
+          '这件事的条目，按时间从最早到最晚：',
+          timelineBody || '（还没有条目）',
           '',
-          '工作区已有的关联条目：',
-          (view.nodes || []).slice(0, 12).map(n => '- ' + n.title + '（' + n.statusLabel + ' · ' + (n.scope || '未定') + '）').join('\n') || '（无）'
+          '最近的对话：',
+          transcriptFor(ctx, sessionId, 24) || '（没有取到对话）'
         ].join('\n');
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(), 25000);
@@ -667,8 +756,18 @@ export async function summarizeWorkspace(ctx, store, turnState, args, settings) 
 
   if (!summary) { summary = mechanicalSummary(view); via = 'local'; }
   const now = new Date().toISOString();
-  const existing = workspaceForSession(store.dataDir, sessionId);
-  const writeDoc = (title, docId) => writeDocFile(store.dataDir, docId, ('# ' + title + '\n\n> 草稿 · ' + now + '\n\n' + summary + '\n'));
+  const existing = workspace;
+  const writeDoc = (title, docId) => writeDocFile(store.dataDir, docId, [
+    '# ' + title,
+    '',
+    '> 草稿 · ' + now,
+    '',
+    summary,
+    '',
+    '## 时间线',
+    '',
+    timelineBody || '（还没有条目）'
+  ].join('\n') + '\n');
 
   if (existing) {
     const docId = existing.docId || ('d-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5));

@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import { Store } from '../store.js';
 import { normalizeKinds } from '../core.js';
 import {
-  workspaceView, closeWorkspace, listDocs, getDoc, saveDocBody, summarizeWorkspace, saveWorkspace
+  workspaceView, closeWorkspace, listDocs, getDoc, saveDocBody, summarizeWorkspace, saveWorkspace, timelineFor
 } from '../index.js';
 import { workspaceForSession, appendWorkspace } from '../lib/workspaces.js';
 
@@ -169,6 +169,20 @@ await ok('转待办：写一条待办记录', () => {
   const out = closeWorkspace(ctx, store, turnState, { sessionId: 's1', mode: 'todo' }, {});
   assert.equal(out.mode, 'todo');
   assert.equal(out.item.status, 'todo');
+});
+
+await ok('时间线按时间从早到晚，且只取这件事的范围', () => {
+  const view = workspaceView(ctx, store, turnState, { sessionId: 's1', messageId: 'm4' }, { workspaceLimit: 30 });
+  const cards = timelineFor(store, view, { id: 'w-none', state: 'draft' });
+  assert.ok(cards.length > 0, '时间线不能空');
+  for (let i = 1; i < cards.length; i += 1) {
+    assert.ok(
+      String(cards[i - 1].createdAt || '') <= String(cards[i].createdAt || ''),
+      '必须从最早排到最晚'
+    );
+  }
+  // 本轮改动落在「看板插件」，导进来的那条不该混进时间线
+  assert.ok(cards.every(card => (card.scope || '') === '看板插件'), '混进了别的范围：' + cards.map(card => card.scope).join(','));
 });
 
 await ok('刷新：没有模型时退回机械摘要，并落一条草稿', async () => {
