@@ -410,7 +410,14 @@ export function workspaceView(ctx, store, turnState, args, settings) {
     workspace = { ...workspace, docId };
   }
   const focus = workspace
-    ? { id: workspace.id, title: workspace.title, summary: workspace.summary || '', state: workspace.state || 'draft', docId: workspace.docId || '', updatedAt: workspace.updatedAt || '' }
+    ? {
+      id: workspace.id,
+      what: workspace.what || workspace.title || '',
+      items: Array.isArray(workspace.items) ? workspace.items : [],
+      state: workspace.state || 'draft',
+      docId: workspace.docId || '',
+      updatedAt: workspace.updatedAt || ''
+    }
     : null;
   const terms = displayTerms(ranked, 6);
 
@@ -579,35 +586,8 @@ function renderDoc({ title, view, related, changed }) {
  * 之前走 agent.followup 会以用户消息的形式漏到对话里，那条路封掉了。
  */
 /** 机械摘要：关联卡片按时间排。模型没开或失败时用它兜底。 */
-function mechanicalSummary(view) {
-  const nodes = (view.nodes || []).slice().sort((a, b) => String(a.createdAt || a.updatedAt || '').localeCompare(String(b.createdAt || b.updatedAt || '')));
-  const lines = [];
-  if (view.topic) lines.push('在聊：' + view.topic);
-  if (nodes.length === 0) {
-    lines.push('看板上还没有和这段相关的条目。');
-  } else {
-    lines.push('这件事相关的 ' + nodes.length + ' 条，按时间从早到晚：');
-    for (const node of nodes.slice(0, 12)) {
-      const when = String(node.updatedAt || '').slice(0, 10);
-      lines.push('- ' + node.title + '（' + node.statusLabel + (node.scope ? ' · ' + node.scope : '') + (when ? ' · ' + when : '') + '）');
-    }
-  }
-  return lines.join('\n');
-}
 
-const OUTLINE_PROMPT = [
-  '你在给一个看板插件梳理一件事的来龙去脉。',
-  '给你的是这件事的条目——它们是设计理念、一次次设计变更、以及踩过的坑，按时间从最早排到最晚。',
-  '按顺序一条一条过，每条输出一行：编号. 日期 · 这条原来是什么想法，为什么改（或被坑），改成了什么。',
-  '每条 80 字以内；一条都不要跳过，一条都不要合并。只输出这些行，不要开场白。'
-].join('\n');
 
-const SUMMARY_PROMPT = [
-  '你在写一个工作区中心卡。',
-  '前面是这件事按时间从最早到最晚的逐条梳理，最后是最近的对话，用来看现在在干什么。',
-  '写一段 300 字以内的中心卡，用人话讲设计：第一句说这件事是什么、要解决什么；然后按时间讲设计怎么变的、每次为什么变、踩了什么坑；最后一句说现在定成什么样、还差什么。',
-  '可以分几段。不要编号、不要小标题，不要出现「这段对话 / 用户要求 / 助手 / 本轮」这类旁白。'
-].join('\n');
 
 /** 调一次模型；失败只回原因，不抛。 */
 async function callModel({ base, model, key, system, user, timeoutMs }) {
@@ -645,19 +625,6 @@ async function callModel({ base, model, key, system, user, timeoutMs }) {
 }
 
 /** 取最近若干条消息拼成上下文文本。 */
-function transcriptFor(ctx, sessionId, limit) {
-  let messages;
-  try { messages = sessionMessages(ctx, sessionId); } catch { return ''; }
-  const picked = [];
-  for (let i = messages.length - 1; i >= 0 && picked.length < limit; i -= 1) {
-    const message = messages[i];
-    if (!message || (message.role !== 'user' && message.role !== 'assistant')) continue;
-    const text = cleanUserText(messageText(message));
-    if (!text) continue;
-    picked.push((message.role === 'user' ? '用户：' : '助手：') + text.slice(0, 1600));
-  }
-  return picked.reverse().join('\n\n');
-}
 
 const OWNER_RE = /归属[：:]\s*(w-[a-z0-9]+)/i;
 
@@ -754,25 +721,147 @@ export function timelineText(cards, includeChores) {
 }
 
 /** 刷新中心卡：优先调一次模型（用用户自己的凭证），失败退回机械摘要。 */
+const DIMS = ['why', 'who', 'when', 'where', 'how'];
+
+const MAP_PROMPT = [
+  '这一段是一段长对话里的一小段，按时间排好；每行是这个人说的，或者助手当轮的第一句。',
+  '读完，按下面的格式回答，不要写别的内容：',
+  '这一段在做什么：一句话',
+  'what：这一段里他要做的事，一句话',
+  'why：这一段里能看出的原因（没有就省略这一行）',
+  'who：……',
+  'when：……',
+  'where：……',
+  'how：……（怎么算做好、用什么办法）'
+].join('\n');
+
+const MERGE_PROMPT = [
+  '下面是同一段对话按时间切成的小段，每段给出：这一段在做什么、what、以及 why/who/when/where/how。',
+  '按顺序做三件事：',
+  '1. 把这些段按同一件事归组，看哪个目标覆盖的段最多。',
+  '2. 用覆盖最多的那个写成 what：一句话，说清这件事要做什么。',
+  '3. 各段的 why/who/when/where/how 合并去重；几段说法矛盾的，以段号大的为准。',
+  '输出格式，只写这些行：',
+  'what：……',
+  'why：……',
+  'who：……',
+  'when：……',
+  'where：……',
+  'how：……',
+  '（没有的元素直接省略，不要写「无」。）'
+].join('\n');
+
+/** 这一段对话里，这个人说过的每一句 + 每轮助手的第一句。 */
+function intentLines(ctx, sessionId) {
+  const messages = sessionMessages(ctx, sessionId);
+  const out = [];
+  for (const message of messages) {
+    if (!message) continue;
+    const raw = messageText(message);
+    if (!raw) continue;
+    if (message.role === 'user') {
+      if (isRuntimeOnly(raw)) continue;
+      const text = String(cleanUserText(raw)).replace(/\s+/g, ' ').trim();
+      if (!text) continue;
+      out.push({ role: 'user', text: text.slice(0, 400) });
+      continue;
+    }
+    if (message.role !== 'assistant') continue;
+    const prev = out[out.length - 1];
+    if (prev && prev.role === 'assistant') continue;
+    const text = String(cleanUserText(raw)).replace(/\s+/g, ' ').trim();
+    if (!text) continue;
+    out.push({ role: 'assistant', text: firstSentenceOf(text) });
+  }
+  return out;
+}
+
+function firstSentenceOf(text) {
+  const marks = '。！？.!?';
+  const head = String(text).slice(0, 120);
+  for (let i = 0; i < head.length; i += 1) {
+    if (marks.includes(head[i])) return head.slice(0, i + 1).trim();
+  }
+  return head.slice(0, 90).trim();
+}
+
+export function chunkLines(lines, perChunk) {
+  const size = Number.isFinite(perChunk) && perChunk > 0 ? perChunk : 40;
+  const chunks = [];
+  let current = [];
+  let users = 0;
+  for (const line of lines) {
+    current.push(line);
+    if (line.role === 'user') users += 1;
+    if (users >= size) { chunks.push(current); current = []; users = 0; }
+  }
+  if (current.length) chunks.push(current);
+  return chunks.length ? chunks : [[]];
+}
+
+function renderChunk(lines) {
+  return lines.map(line => (line.role === 'user' ? '用户：' : '助手：') + line.text).join('\n');
+}
+
+/** 一行一行读 "what：…" / "why：…" 这种格式。 */
+export function parseCard(text) {
+  let what = '';
+  const items = [];
+  for (const rawLine of String(text || '').split('\n')) {
+    let line = rawLine.trim();
+    while (line && '-*·•'.includes(line[0])) line = line.slice(1).trim();
+    if (!line) continue;
+    let cut = -1;
+    for (let i = 0; i < line.length; i += 1) {
+      if (line[i] === '：' || line[i] === ':') { cut = i; break; }
+    }
+    if (cut <= 0) continue;
+    const dim = line.slice(0, cut).trim().toLowerCase();
+    const value = line.slice(cut + 1).trim();
+    if (!value) continue;
+    if (dim === 'what') { if (!what) what = value; continue; }
+    if (!DIMS.includes(dim)) continue;
+    items.push({ dim, text: value });
+  }
+  return { what, items };
+}
+
+function fallbackWhat(lines) {
+  for (let i = lines.length - 1; i >= 0; i -= 1) {
+    if (lines[i] && lines[i].role === 'user' && lines[i].text) return lines[i].text.slice(0, 60);
+  }
+  return '未命名工作区';
+}
+
+function renderCardDoc(what, items, now) {
+  const rows = ['# ' + what, '', '> 草稿 · ' + now, ''];
+  if (items.length) {
+    for (const item of items) rows.push('- ' + item.dim + '：' + item.text);
+    rows.push('');
+  }
+  return rows.join('\n');
+}
+
+/**
+ * 中心卡 = 北极星：what（做什么）+ items（why/who/when/where/how 里有的那些）。
+ * 材料是整段对话的意图流，分段压一遍再归并，避免只压最近几轮压出「现在在改提示词」。
+ */
 export async function summarizeWorkspace(ctx, store, turnState, args, settings) {
   const sessionId = typeof args.sessionId === 'string' ? args.sessionId : '';
   if (!sessionId) throw new BoardError('NO_SESSION', '缺少会话 id');
-  const baseSettings = settings || {};
-  const wide = Number.isFinite(baseSettings.workspaceLimit)
-    ? { ...baseSettings, workspaceLimit: Math.max(baseSettings.workspaceLimit, 30) }
-    : { ...baseSettings, workspaceLimit: 30 };
-  const view = workspaceView(ctx, store, turnState, { sessionId }, wide);
+
   const print = workspaceFingerprint(ctx, sessionId);
   const workspace = resolveWorkspace(store.dataDir, sessionId, print.hash, print.hint);
-  const timeline = timelineFor(store, view, workspace);
-  const timelineBody = timelineText(timeline);          // 喂模型的：设计、决策、坑
-  const timelineFull = timelineText(timeline, true);    // 落在草稿里的：全量
-  let summary = '';
-  let outline = '';
+  const lines = intentLines(ctx, sessionId);
+  if (!lines.length) throw new BoardError('NO_MESSAGES', '这段对话还没法读出内容');
+
+  const chunks = chunkLines(lines, 40);
+  const useModel = !settings || settings.workspaceSummaryModel !== false;
+  let what = '';
+  let items = [];
   let via = 'local';
   let reason = '';
 
-  const useModel = !settings || settings.workspaceSummaryModel !== false;
   if (useModel) {
     try {
       const credentials = ctx.get('credentials');
@@ -786,72 +875,71 @@ export async function summarizeWorkspace(ctx, store, turnState, args, settings) 
       if (key) {
         const base = (settings && settings.workspaceSummaryBaseUrl) || 'https://api.deepseek.com';
         const model = (settings && settings.workspaceSummaryModelName) || 'deepseek-chat';
-        // 第一步：从最早的一条开始，逐条梳理
-        const first = await callModel({
-          base, model, key, timeoutMs: 30000,
-          system: OUTLINE_PROMPT,
-          user: ['这件事的条目，按时间从最早到最晚：', timelineBody || '（还没有条目）'].join('\n')
-        });
-        if (first.text) outline = first.text;
-        else reason = first.reason;
-        // 第二步：拿梳理稿当底，写中心卡
-        if (outline) {
-          const second = await callModel({
-            base, model, key, timeoutMs: 30000,
-            system: SUMMARY_PROMPT,
-            user: [
-              '这件事的逐条梳理（按时间从最早到最晚）：',
-              outline,
-              '',
-              '最近的对话（只用来判断现在在干什么）：',
-              transcriptFor(ctx, sessionId, 6) || '（没有取到对话）'
-            ].join('\n')
+        const parts = [];
+        for (const chunk of chunks) {
+          const out = await callModel({
+            base, model, key, timeoutMs: 60000,
+            system: MAP_PROMPT,
+            user: renderChunk(chunk)
           });
-          if (second.text) { summary = second.text; via = 'model'; reason = ''; }
-          else reason = second.reason;
+          if (!out.text) { reason = out.reason || 'empty-map'; break; }
+          parts.push('【第 ' + (parts.length + 1) + ' 段】\n' + out.text);
+        }
+        if (parts.length === chunks.length) {
+          const merged = await callModel({
+            base, model, key, timeoutMs: 60000,
+            system: MERGE_PROMPT,
+            user: parts.join('\n\n')
+          });
+          if (merged.text) {
+            const card = parseCard(merged.text);
+            if (card.what) { what = card.what; items = card.items; via = 'model'; reason = ''; }
+            else reason = 'shape:' + String(merged.text).slice(0, 160);
+          } else {
+            reason = merged.reason || 'empty-merge';
+          }
         }
       }
     } catch (error) {
-      summary = '';
       reason = 'exception:' + (error && error.message ? error.message : 'unknown');
     }
   }
 
-  if (!summary) { summary = mechanicalSummary(view); via = 'local'; }
-  const now = new Date().toISOString();
-  const existing = workspace;
-  const writeDoc = (title, docId) => writeDocFile(store.dataDir, docId, [
-    '# ' + title,
-    '',
-    '> 草稿 · ' + now,
-    '',
-    summary,
-    '',
-    '## 梳理（按时间从早到晚）',
-    '',
-    outline || '（这次没调模型，只有下面的原始条目）',
-    '',
-    '## 原始条目',
-    '',
-    timelineFull || '（还没有条目）'
-  ].join('\n') + '\n');
-
-  if (existing) {
-    const docId = existing.docId || ('d-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5));
-    writeDoc(existing.title, docId);
-    appendWorkspace(store.dataDir, { ...existing, summary, outline, docId, updatedAt: now, rev: (existing.rev || 1) + 1 });
-    return { ok: true, id: existing.id, title: existing.title, summary, outline, via, reason };
+  if (!what) {
+    via = 'local';
+    what = fallbackWhat(lines);
+    items = [];
   }
-  const id = newWorkspaceId();
-  const docId = 'd-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-  const title = (view.topic || '未命名工作区').slice(0, 60);
-  writeDoc(title, docId);
-  appendDocIndex(store.dataDir, { v: 1, id: docId, title, sessionId, time: now, bytes: summary.length, state: 'draft', note: '工作区草稿' });
-  appendWorkspace(store.dataDir, {
-    v: 1, id, title, summary, outline, state: 'draft', sessions: [sessionId], docId,
-    fingerprint: print.hash, fingerprintHint: print.hint, rev: 1, createdAt: now, updatedAt: now
-  });
-  return { ok: true, id, title, summary, outline, via, reason };
+
+  const now = new Date().toISOString();
+  const docId = (workspace && workspace.docId)
+    ? workspace.docId
+    : 'd-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  const body = renderCardDoc(what, items, now);
+  const record = {
+    ...(workspace || {}),
+    id: workspace ? workspace.id : newWorkspaceId(),
+    sessions: workspace ? workspace.sessions : [sessionId],
+    fingerprint: workspace && workspace.fingerprint ? workspace.fingerprint : print.hash,
+    fingerprintHint: workspace && workspace.fingerprintHint ? workspace.fingerprintHint : print.hint,
+    what,
+    items,
+    title: what.slice(0, 60),
+    summary: items.map(item => item.dim + '：' + item.text).join('\n'),
+    state: 'draft',
+    docId,
+    rev: workspace ? (workspace.rev || 1) + 1 : 1,
+    createdAt: workspace ? workspace.createdAt : now,
+    updatedAt: now
+  };
+  writeDocFile(store.dataDir, docId, body);
+  if (!workspace) {
+    appendDocIndex(store.dataDir, {
+      v: 1, id: docId, title: record.title, sessionId, time: now, bytes: body.length, state: 'draft', note: '工作区草稿'
+    });
+  }
+  appendWorkspace(store.dataDir, record);
+  return { ok: true, id: record.id, what, items, via, reason, chunks: chunks.length };
 }
 
 /** 人手改草稿：标题 + 摘要，两个地方（草稿箱、中心卡）都走这里。 */
@@ -865,15 +953,20 @@ export function saveWorkspace(ctx, store, args) {
   }
   if (!workspace) throw new BoardError('NO_WORKSPACE', '没有这个工作区');
 
-  const title = typeof args.title === 'string' && args.title.trim()
-    ? args.title.trim().slice(0, 120)
-    : workspace.title;
-  const summary = typeof args.summary === 'string'
-    ? args.summary.trim()
-    : (workspace.summary || '');
+  const what = typeof args.what === 'string' && args.what.trim()
+    ? args.what.trim()
+    : (workspace.what || workspace.title || '');
+  const items = Array.isArray(args.items)
+    ? args.items
+      .map(item => ({ dim: String(item && item.dim || '').toLowerCase(), text: String(item && item.text || '').trim() }))
+      .filter(item => ['why', 'who', 'when', 'where', 'how'].includes(item.dim) && item.text)
+    : (Array.isArray(workspace.items) ? workspace.items : []);
+  const summary = items.map(item => item.dim + '：' + item.text).join(String.fromCharCode(10));
+  const title = what.slice(0, 60);
   const now = new Date().toISOString();
   const docId = workspace.docId || '';
-  if (docId) writeDocFile(store.dataDir, docId, ('# ' + title + '\n\n> 草稿 · ' + now + '\n\n' + summary + '\n'));
+  const body = renderCardDoc(what, items, now);
+  if (docId) writeDocFile(store.dataDir, docId, body);
   if (docId) {
     appendDocIndex(store.dataDir, {
       v: 1, id: docId, title,
@@ -881,8 +974,8 @@ export function saveWorkspace(ctx, store, args) {
       time: now, bytes: summary.length, state: 'draft', note: '工作区草稿'
     });
   }
-  appendWorkspace(store.dataDir, { ...workspace, title, summary, docId, updatedAt: now, rev: (workspace.rev || 1) + 1 });
-  return { ok: true, id: workspace.id, title, summary, docId, updatedAt: now };
+  appendWorkspace(store.dataDir, { ...workspace, what, items, title, summary, docId, updatedAt: now, rev: (workspace.rev || 1) + 1 });
+  return { ok: true, id: workspace.id, what, items, docId, updatedAt: now };
 }
 
 export function closeWorkspace(ctx, store, turnState, args, settings) {

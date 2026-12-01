@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import { Store } from '../store.js';
 import { normalizeKinds } from '../core.js';
 import {
-  workspaceView, closeWorkspace, listDocs, getDoc, saveDocBody, summarizeWorkspace, saveWorkspace, timelineFor
+  workspaceView, closeWorkspace, listDocs, getDoc, saveDocBody, summarizeWorkspace, saveWorkspace, timelineFor, chunkLines, parseCard
 } from '../index.js';
 import { workspaceForSession, appendWorkspace, readWorkspaces } from '../lib/workspaces.js';
 
@@ -185,21 +185,46 @@ await ok('时间线按时间从早到晚，且只取这件事的范围', () => {
   assert.ok(cards.every(card => (card.scope || '') === '看板插件'), '混进了别的范围：' + cards.map(card => card.scope).join(','));
 });
 
-await ok('刷新：没有模型时退回机械摘要，并落一条草稿', async () => {
+await ok('分段：每 40 条用户消息一段，尾巴 也收进来', () => {
+  const lines = [];
+  for (let i = 0; i < 85; i += 1) lines.push({ role: 'user', text: 'u' + i });
+  const chunks = chunkLines(lines, 40);
+  assert.equal(chunks.length, 3);
+  assert.equal(chunks[2].length, 5);
+  assert.deepEqual(chunkLines([], 40), [[]], '空对话也要给一段空段，方便走同一条链路');
+});
+
+await ok('解析：只认 what 和五个维度，别的行丢掉', () => {
+  const card = parseCard([
+    '这一段在做什么：调中心卡',
+    'what：把中心卡做成北极星',
+    'why：之前每次刷新都变',
+    'how：全量读，分段压',
+    '乱写的行：不该留下',
+    'who：'
+  ].join('\n'));
+  assert.equal(card.what, '把中心卡做成北极星');
+  assert.deepEqual(card.items.map(item => item.dim), ['why', 'how']);
+  assert.equal(parseCard('没有格式的一段话').what, '');
+});
+
+await ok('刷新：没有模型时退回一句话，并落一条草稿', async () => {
   const dir2 = fs.mkdtempSync(path.join(os.tmpdir(), 'saibo-kanban-draft-'));
   const store2 = new Store({ dataDir: dir2, kinds }).load();
   const out = await summarizeWorkspace(ctx, store2, new Map(), { sessionId: 's1' }, { workspaceSummaryModel: false });
   assert.equal(out.via, 'local');
-  assert.ok(out.summary.length > 0);
+  assert.ok(out.what.length > 0, '至少要有一句 what');
+  assert.ok(Array.isArray(out.items), 'items 必须是数组');
   const ws = workspaceForSession(dir2, 's1');
   assert.ok(ws, '要落一条工作区');
   assert.equal(ws.state, 'draft');
   assert.ok(ws.docId, '草稿要有 md');
+  assert.equal(ws.what, out.what, '台账里存的是 what');
   const doc = getDoc(dir2, ws.docId);
-  assert.ok(doc.body.includes(out.summary), 'md 正文就是摘要');
+  assert.ok(doc.body.includes(out.what), 'md 标题就是 what');
 });
 
-await ok('手改草稿：标题和摘要都写进台账和 md', () => {
+await ok('手改中心卡：what 和 items 都写进台账和 md', () => {
   const dir3 = fs.mkdtempSync(path.join(os.tmpdir(), 'saibo-kanban-save-'));
   const store3 = new Store({ dataDir: dir3, kinds }).load();
   const now = new Date().toISOString();
@@ -207,17 +232,21 @@ await ok('手改草稿：标题和摘要都写进台账和 md', () => {
     v: 1, id: 'w-test', title: '旧标题', summary: '旧摘要', state: 'draft',
     sessions: ['s1'], docId: 'd-test', rev: 1, createdAt: now, updatedAt: now
   });
-  const saved = saveWorkspace(ctx, store3, { id: 'w-test', title: '改过的标题', summary: '改过的摘要' });
-  assert.equal(saved.title, '改过的标题');
+  const saved = saveWorkspace(ctx, store3, {
+    id: 'w-test',
+    what: '改过的北极星',
+    items: [{ dim: 'why', text: '改过的理由' }, { dim: 'bogus', text: '不该留下' }]
+  });
+  assert.equal(saved.what, '改过的北极星');
   const ws = workspaceForSession(dir3, 's1');
-  assert.equal(ws.title, '改过的标题');
-  assert.equal(ws.summary, '改过的摘要');
+  assert.equal(ws.what, '改过的北极星');
+  assert.equal(ws.items.length, 1, '不认识的维度要丢掉');
+  assert.equal(ws.items[0].dim, 'why');
   assert.equal(ws.rev, 2, '改一次要涨修订号');
   const doc = getDoc(dir3, ws.docId);
-  assert.ok(doc.body.includes('# 改过的标题'), 'md 标题跟着改');
-  assert.ok(doc.body.includes('改过的摘要'), 'md 正文跟着改');
-  // 只给 id 也能改；不存在的 id 要报错
-  assert.throws(() => saveWorkspace(ctx, store3, { id: 'w-nope', title: 'x' }), /没有这个工作区/);
+  assert.ok(doc.body.includes('# 改过的北极星'), 'md 标题跟着改');
+  assert.ok(doc.body.includes('改过的理由'), 'md 正文跟着改');
+  assert.throws(() => saveWorkspace(ctx, store3, { id: 'w-nope', what: 'x' }), /没有这个工作区/);
 });
 
 await ok('会话换了 id：按指纹认回同一份草稿，不新建', async () => {

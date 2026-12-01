@@ -1132,6 +1132,39 @@ window.__ModuleLoader__.load({
         || null;
     }
 
+const CARD_LABEL = { why: '为什么', who: '谁', when: '什么时候', where: '在哪', how: '怎么算好' };
+
+function itemsToText(items) {
+  return (Array.isArray(items) ? items : [])
+    .map(item => item.dim + '：' + item.text)
+    .join('\n');
+}
+
+function textToItems(text) {
+  const out = [];
+  for (const raw of String(text || '').split('\n')) {
+    const line = raw.trim();
+    if (!line) continue;
+    let cut = -1;
+    for (let k = 0; k < line.length; k += 1) {
+      if (line[k] === '：' || line[k] === ':') { cut = k; break; }
+    }
+    if (cut <= 0) continue;
+    const dim = line.slice(0, cut).trim().toLowerCase();
+    const value = line.slice(cut + 1).trim();
+    if (!value || !CARD_LABEL[dim]) continue;
+    out.push({ dim, text: value });
+  }
+  return out;
+}
+
+function cardBody(items) {
+  return (Array.isArray(items) ? items : [])
+    .map(item => (CARD_LABEL[item.dim] || item.dim) + '：' + item.text)
+    .join('\n');
+}
+
+
     function hhmm(iso) {
       const d = new Date(iso);
       if (Number.isNaN(d.getTime())) return '';
@@ -1288,8 +1321,8 @@ window.__ModuleLoader__.load({
       const saveFocus = useCallback(() => {
         if (!focusEdit || savingFocus) return;
         setSavingFocus(true);
-        api('workspace.save', { sessionId, title: focusEdit.title, summary: focusEdit.summary })
-          .then(() => { setSavingFocus(false); setFocusEdit(null); loadWorkspace(sessionId); wsPatch({ note: '草稿已保存' }); })
+        api('workspace.save', { sessionId, what: focusEdit.what, items: textToItems(focusEdit.itemsText) })
+          .then(() => { setSavingFocus(false); setFocusEdit(null); loadWorkspace(sessionId); wsPatch({ note: '中心卡已保存' }); })
           .catch(error => { setSavingFocus(false); wsPatch({ note: error.message }); });
       }, [focusEdit, savingFocus, sessionId]);
 
@@ -1311,7 +1344,16 @@ window.__ModuleLoader__.load({
       const graph = () => {
         const wsFocus = data && data.focus ? data.focus : null;
         const center = wsFocus
-          ? { id: wsFocus.id, title: wsFocus.title, statusLabel: '草稿', status: 'draft', isFocus: true, summary: wsFocus.summary || '' }
+          ? {
+            id: wsFocus.id,
+            title: wsFocus.what || '未命名工作区',
+            what: wsFocus.what || '',
+            items: Array.isArray(wsFocus.items) ? wsFocus.items : [],
+            statusLabel: '草稿',
+            status: 'draft',
+            isFocus: true,
+            updatedAt: wsFocus.updatedAt || ''
+          }
           : pickCenter(nodes);
         const others = center ? nodes.filter(node => node.id !== center.id) : nodes;
         const sorted = others.slice().sort((a, b) => b.w - a.w);
@@ -1341,17 +1383,17 @@ window.__ModuleLoader__.load({
             style: { left: cx - centerW / 2, top: cy - centerH / 2, width: centerW, height: centerH },
             onClick: () => {
               if (isFocus) {
-                setFocusEdit({ title: center.title, summary: center.summary || '' });
+                setFocusEdit({ what: center.what, itemsText: itemsToText(center.items) });
                 return;
               }
               setSelected(center.id === selected ? null : center.id);
             },
             onMouseEnter: () => setHover({
               key: 'self',
-              title: center.title,
-              body: center.summary || '',
+              title: center.what || center.title,
+              body: cardBody(center.items),
               meta: isFocus
-                ? '工作区草稿' + (center.updatedAt ? ' · 整理于 ' + hhmm(center.updatedAt) : ' · 还没整理')
+                ? '工作区草稿' + (center.updatedAt ? ' · 更新于 ' + hhmm(center.updatedAt) : '')
                 : (center.status === 'in_progress' ? '正在做' : center.changed ? '刚改的' : '最相关') + ' · ' + center.statusLabel,
               x: cx, y: cy, w: centerW, h: centerH
             }),
@@ -1435,17 +1477,17 @@ window.__ModuleLoader__.load({
       const sheet = () => {
         if (focusEdit) {
           return h('div', { className: 'skw-sheet' },
-            h('div', { className: 'k' }, '编辑中心卡 · 草稿'),
+            h('div', { className: 'k' }, '编辑中心卡 · 北极星'),
             h('div', { className: 'skw-edit' },
               h('input', {
-                value: focusEdit.title,
-                placeholder: '标题',
-                onChange: e => setFocusEdit({ ...focusEdit, title: e.target.value })
+                value: focusEdit.what,
+                placeholder: '做什么',
+                onChange: e => setFocusEdit({ ...focusEdit, what: e.target.value })
               }),
               h('textarea', {
-                value: focusEdit.summary,
-                placeholder: '摘要：这件事是什么、做到哪一步、下一步',
-                onChange: e => setFocusEdit({ ...focusEdit, summary: e.target.value })
+                value: focusEdit.itemsText,
+                placeholder: 'why：…\nwho：…\nwhen：…\nwhere：…\nhow：…（没有的行不写）',
+                onChange: e => setFocusEdit({ ...focusEdit, itemsText: e.target.value })
               }),
               h('div', { className: 'skw-acts' },
                 h('button', { className: 'skw-b primary', disabled: savingFocus, onClick: saveFocus }, savingFocus ? '保存中…' : '保存'),
