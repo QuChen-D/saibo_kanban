@@ -1132,39 +1132,6 @@ window.__ModuleLoader__.load({
         || null;
     }
 
-const CARD_LABEL = { why: '为什么', who: '谁', when: '什么时候', where: '在哪', how: '怎么算好' };
-
-function itemsToText(items) {
-  return (Array.isArray(items) ? items : [])
-    .map(item => item.dim + '：' + item.text)
-    .join('\n');
-}
-
-function textToItems(text) {
-  const out = [];
-  for (const raw of String(text || '').split('\n')) {
-    const line = raw.trim();
-    if (!line) continue;
-    let cut = -1;
-    for (let k = 0; k < line.length; k += 1) {
-      if (line[k] === '：' || line[k] === ':') { cut = k; break; }
-    }
-    if (cut <= 0) continue;
-    const dim = line.slice(0, cut).trim().toLowerCase();
-    const value = line.slice(cut + 1).trim();
-    if (!value || !CARD_LABEL[dim]) continue;
-    out.push({ dim, text: value });
-  }
-  return out;
-}
-
-function cardBody(items) {
-  return (Array.isArray(items) ? items : [])
-    .map(item => (CARD_LABEL[item.dim] || item.dim) + '：' + item.text)
-    .join('\n');
-}
-
-
     function hhmm(iso) {
       const d = new Date(iso);
       if (Number.isNaN(d.getTime())) return '';
@@ -1321,7 +1288,7 @@ function cardBody(items) {
       const saveFocus = useCallback(() => {
         if (!focusEdit || savingFocus) return;
         setSavingFocus(true);
-        api('workspace.save', { sessionId, what: focusEdit.what, items: textToItems(focusEdit.itemsText) })
+        api('workspace.save', { sessionId, what: focusEdit.what, content: focusEdit.content })
           .then(() => { setSavingFocus(false); setFocusEdit(null); loadWorkspace(sessionId); wsPatch({ note: '中心卡已保存' }); })
           .catch(error => { setSavingFocus(false); wsPatch({ note: error.message }); });
       }, [focusEdit, savingFocus, sessionId]);
@@ -1348,7 +1315,7 @@ function cardBody(items) {
             id: wsFocus.id,
             title: wsFocus.what || '未命名工作区',
             what: wsFocus.what || '',
-            items: Array.isArray(wsFocus.items) ? wsFocus.items : [],
+            content: wsFocus.content || '',
             statusLabel: '草稿',
             status: 'draft',
             isFocus: true,
@@ -1383,7 +1350,7 @@ function cardBody(items) {
             style: { left: cx - centerW / 2, top: cy - centerH / 2, width: centerW, height: centerH },
             onClick: () => {
               if (isFocus) {
-                setFocusEdit({ what: center.what, itemsText: itemsToText(center.items) });
+                setFocusEdit({ what: center.what, content: center.content });
                 return;
               }
               setSelected(center.id === selected ? null : center.id);
@@ -1391,7 +1358,7 @@ function cardBody(items) {
             onMouseEnter: () => setHover({
               key: 'self',
               title: center.what || center.title,
-              body: cardBody(center.items),
+              body: center.content,
               meta: isFocus
                 ? '工作区草稿' + (center.updatedAt ? ' · 更新于 ' + hhmm(center.updatedAt) : '')
                 : (center.status === 'in_progress' ? '正在做' : center.changed ? '刚改的' : '最相关') + ' · ' + center.statusLabel,
@@ -1481,13 +1448,13 @@ function cardBody(items) {
             h('div', { className: 'skw-edit' },
               h('input', {
                 value: focusEdit.what,
-                placeholder: '做什么',
+                placeholder: '标题：一句话',
                 onChange: e => setFocusEdit({ ...focusEdit, what: e.target.value })
               }),
               h('textarea', {
-                value: focusEdit.itemsText,
-                placeholder: 'why：…\nwho：…\nwhen：…\nwhere：…\nhow：…（没有的行不写）',
-                onChange: e => setFocusEdit({ ...focusEdit, itemsText: e.target.value })
+                value: focusEdit.content,
+                placeholder: '内容：一段话',
+                onChange: e => setFocusEdit({ ...focusEdit, content: e.target.value })
               }),
               h('div', { className: 'skw-acts' },
                 h('button', { className: 'skw-b primary', disabled: savingFocus, onClick: saveFocus }, savingFocus ? '保存中…' : '保存'),

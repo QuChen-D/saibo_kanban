@@ -414,7 +414,7 @@ export function workspaceView(ctx, store, turnState, args, settings) {
     ? {
       id: workspace.id,
       what: workspace.what || workspace.title || '',
-      items: Array.isArray(workspace.items) ? workspace.items : [],
+      content: workspace.content || workspace.summary || '',
       state: workspace.state || 'draft',
       docId: workspace.docId || '',
       updatedAt: workspace.updatedAt || ''
@@ -722,41 +722,59 @@ export function timelineText(cards, includeChores) {
 }
 
 /** 刷新中心卡：优先调一次模型（用用户自己的凭证），失败退回机械摘要。 */
-const DIMS = ['why', 'who', 'when', 'where', 'how'];
-
-const MAP_PROMPT = [
-  '这一段是一段长对话里的一小段，按时间排好；每行是这个人说的，或者助手当轮的第一句。',
-  '读完，按下面的格式回答，不要写别的内容：',
-  '这一段在做什么：一句话，写他推动的事，不要写谁说了什么',
-  'what：这一段里他要做成的事，一句话',
-  'why：这一段里能看出的原因（没有就省略这一行）',
-  'who：……',
-  'when：……',
-  'where：……',
-  'how：……（怎么算做好、用什么办法）'
+const SEED_PROMPT = [
+  '这是这段对话最早的一段。用人话说清楚这个人要做什么；5W1H 里有就写，没有就不写。',
+  '输出两行：',
+  '标题：一句话',
+  '内容：一段话'
 ].join('\n');
 
-const MERGE_PROMPT = [
-  '下面是同一段对话按时间切成的小段，每段给出：这一段在做什么、what、以及 why/who/when/where/how。',
-  '这是这个人一整段工作，不是一段聊天记录。北极星是「从头到尾要做什么」，不是「最近在忙什么」。',
+const STEP_PROMPT = [
+  '当前北极星：……（标题和内容）',
   '',
-  '第 1 步：列 2 到 4 个候选目标，允许不同抽象层次；每个候选后面写上它覆盖哪几段。',
-  '第 2 步：选覆盖段数最多的那个。覆盖一样多时选对象更具体的。只覆盖最后一两段的候选，一般不是北极星。',
-  '第 3 步：用选中的那个写 what——一句话，说清这件事要做什么；主语是这件事，不是人。',
-  '        其余元素从各段里挑，合并去重；几段矛盾的，以段号大的为准。',
-  '',
-  '只输出这些行，先候选再卡片：',
-  '候选：A（第1-6段）；B（第3-6段）',
-  '选择：A',
-  'what：……',
-  'why：……',
-  'who：……',
-  'when：……',
-  'where：……',
-  'how：……',
-  '',
-  '不要写「用户 / 助手 / 这段对话」，也不要描述讨论过程；没有的元素直接省略，不要写「无」。'
+  '下面是后来的一段。没变就只输出「没变」；有补充或调整，就在标题和内容上一起改；变动很大就重新写。',
+  '要改的时候输出两行：',
+  '标题：一句话',
+  '内容：一段话',
+  '用人话说，5W1H 里有就写，没有就不写。'
 ].join('\n');
+
+const LF = String.fromCharCode(10);
+
+function firstColon(line) {
+  for (let i = 0; i < line.length; i += 1) {
+    if (line[i] === '：' || line[i] === ':') return i;
+  }
+  return -1;
+}
+
+/** 读「标题：…」+「内容：…」，内容可以多行。 */
+export function parseNorthStar(text) {
+  const out = { what: '', content: '' };
+  let inContent = false;
+  for (const raw of String(text || '').split(LF)) {
+    const line = raw.trim();
+    if (!line) {
+      if (inContent && out.content) out.content += LF;
+      continue;
+    }
+    const cut = firstColon(line);
+    const head = cut > 0 ? line.slice(0, cut).trim() : '';
+    if (head === '标题') { out.what = line.slice(cut + 1).trim(); inContent = false; continue; }
+    if (head === '内容') { out.content = line.slice(cut + 1).trim(); inContent = true; continue; }
+    if (inContent) out.content += (out.content ? LF : '') + line;
+  }
+  out.what = out.what.trim();
+  out.content = out.content.trim();
+  return out;
+}
+
+function isUnchanged(text) {
+  const body = String(text || '').trim();
+  if (!body) return true;
+  if (body.startsWith('没变')) return true;
+  return !parseNorthStar(body).what;
+}
 
 const SESSION_FILE = 'session.v4.jsonl.zstd';
 const ZSTD_MAGIC = [0x28, 0xb5, 0x2f, 0xfd];
@@ -782,12 +800,12 @@ function findSessionFile(store, sessionId) {
 /** 会话文件是 zstd 多帧追加的，按魔数切开逐帧解。 */
 function decompressSession(file) {
   const buf = fs.readFileSync(file);
-  const magicHit = index => buf[index] === ZSTD_MAGIC[0] && buf[index + 1] === ZSTD_MAGIC[1]
+  const hit = index => buf[index] === ZSTD_MAGIC[0] && buf[index + 1] === ZSTD_MAGIC[1]
     && buf[index + 2] === ZSTD_MAGIC[2] && buf[index + 3] === ZSTD_MAGIC[3];
   let text = '';
   let start = -1;
   for (let i = 0; i < buf.length - 3; i += 1) {
-    if (!magicHit(i)) continue;
+    if (!hit(i)) continue;
     if (start >= 0) {
       try { text += zlib.zstdDecompressSync(buf.subarray(start, i)).toString('utf8'); } catch { /* 坏帧跳过 */ }
     }
@@ -803,7 +821,7 @@ function textOfContent(content) {
   if (typeof content === 'string') return content;
   if (!Array.isArray(content)) return '';
   return content.filter(part => part && part.type === 'text' && typeof part.text === 'string')
-    .map(part => part.text).join(String.fromCharCode(10));
+    .map(part => part.text).join(LF);
 }
 
 /**
@@ -816,7 +834,7 @@ export function intentFromSessionFile(store, sessionId) {
   const text = decompressSession(file);
   if (!text) return null;
   const out = [];
-  for (const line of text.split(String.fromCharCode(10))) {
+  for (const line of text.split(LF)) {
     if (!line) continue;
     let rec;
     try { rec = JSON.parse(line); } catch { continue; }
@@ -842,6 +860,7 @@ export function intentFromSessionFile(store, sessionId) {
   }
   return out.length ? out : null;
 }
+
 
 /** 这一段对话里，这个人说过的每一句 + 每轮助手的第一句。 */
 function intentLines(ctx, store, sessionId) {
@@ -880,7 +899,7 @@ function firstSentenceOf(text) {
 }
 
 export function chunkLines(lines, perChunk) {
-  const size = Number.isFinite(perChunk) && perChunk > 0 ? perChunk : 40;
+  const size = Number.isFinite(perChunk) && perChunk > 0 ? perChunk : 60;
   const chunks = [];
   let current = [];
   let users = 0;
@@ -894,52 +913,19 @@ export function chunkLines(lines, perChunk) {
 }
 
 function renderChunk(lines) {
-  return lines.map(line => (line.role === 'user' ? '用户：' : '助手：') + line.text).join('\n');
+  return lines.map(line => (line.role === 'user' ? '用户：' : '助手：') + line.text).join(LF);
 }
 
-/** 一行一行读 "what：…" / "why：…" 这种格式。 */
-export function parseCard(text) {
-  let what = '';
-  const items = [];
-  for (const rawLine of String(text || '').split('\n')) {
-    let line = rawLine.trim();
-    while (line && '-*·•'.includes(line[0])) line = line.slice(1).trim();
-    if (!line) continue;
-    let cut = -1;
-    for (let i = 0; i < line.length; i += 1) {
-      if (line[i] === '：' || line[i] === ':') { cut = i; break; }
-    }
-    if (cut <= 0) continue;
-    const dim = line.slice(0, cut).trim().toLowerCase();
-    const value = line.slice(cut + 1).trim();
-    if (!value) continue;
-    if (dim === 'what') { if (!what) what = value; continue; }
-    if (!DIMS.includes(dim)) continue;
-    items.push({ dim, text: value });
-  }
-  return { what, items };
-}
-
-function fallbackWhat(lines) {
+function fallbackSeed(lines) {
   for (let i = lines.length - 1; i >= 0; i -= 1) {
     if (lines[i] && lines[i].role === 'user' && lines[i].text) return lines[i].text.slice(0, 60);
   }
   return '未命名工作区';
 }
 
-function renderCardDoc(what, items, now) {
-  const rows = ['# ' + what, '', '> 草稿 · ' + now, ''];
-  if (items.length) {
-    for (const item of items) rows.push('- ' + item.dim + '：' + item.text);
-    rows.push('');
-  }
-  return rows.join('\n');
+function renderCardDoc(what, content, now) {
+  return ['# ' + what, '', '> 草稿 · ' + now, '', content, ''].join(LF);
 }
-
-/**
- * 中心卡 = 北极星：what（做什么）+ items（why/who/when/where/how 里有的那些）。
- * 材料是整段对话的意图流，分段压一遍再归并，避免只压最近几轮压出「现在在改提示词」。
- */
 export async function summarizeWorkspace(ctx, store, turnState, args, settings) {
   const sessionId = typeof args.sessionId === 'string' ? args.sessionId : '';
   if (!sessionId) throw new BoardError('NO_SESSION', '缺少会话 id');
@@ -949,10 +935,10 @@ export async function summarizeWorkspace(ctx, store, turnState, args, settings) 
   const lines = intentLines(ctx, store, sessionId);
   if (!lines.length) throw new BoardError('NO_MESSAGES', '这段对话还没法读出内容');
 
-  const chunks = chunkLines(lines, 60);
+  const perChunk = Number.isFinite(settings && settings.workspaceChunk) ? settings.workspaceChunk : 60;
+  const chunks = chunkLines(lines, perChunk);
   const useModel = !settings || settings.workspaceSummaryModel !== false;
-  let what = '';
-  let items = [];
+  let state = null;
   let via = 'local';
   let reason = '';
 
@@ -969,57 +955,55 @@ export async function summarizeWorkspace(ctx, store, turnState, args, settings) 
       if (key) {
         const base = (settings && settings.workspaceSummaryBaseUrl) || 'https://api.deepseek.com';
         const model = (settings && settings.workspaceSummaryModelName) || 'deepseek-chat';
-        const parts = [];
-        for (const chunk of chunks) {
+        const steps = [];
+        for (let i = 0; i < chunks.length; i += 1) {
+          const user = i === 0
+            ? renderChunk(chunks[i])
+            : ['当前北极星：', '标题：' + state.what, '内容：' + state.content, '', renderChunk(chunks[i])].join(LF);
           const out = await callModel({
             base, model, key, timeoutMs: 60000,
-            system: MAP_PROMPT,
-            user: renderChunk(chunk)
+            system: i === 0 ? SEED_PROMPT : STEP_PROMPT,
+            user
           });
-          if (!out.text) { reason = out.reason || 'empty-map'; break; }
-          parts.push('【第 ' + (parts.length + 1) + ' 段】\n' + out.text);
+          if (!out.text) { reason = out.reason || 'empty-step'; break; }
+          steps.push(i + 1);
+          if (i > 0 && isUnchanged(out.text)) continue;
+          const parsed = parseNorthStar(out.text);
+          if (!parsed.what) { reason = 'shape:' + String(out.text).slice(0, 160); break; }
+          state = parsed;
         }
-        if (parts.length === chunks.length) {
-          const merged = await callModel({
-            base, model, key, timeoutMs: 60000,
-            system: MERGE_PROMPT,
-            user: parts.join('\n\n')
-          });
-          if (merged.text) {
-            const card = parseCard(merged.text);
-            if (card.what) { what = card.what; items = card.items; via = 'model'; reason = ''; }
-            else reason = 'shape:' + String(merged.text).slice(0, 160);
-          } else {
-            reason = merged.reason || 'empty-merge';
-          }
-        }
+        if (state && steps.length === chunks.length) { via = 'model'; reason = ''; }
       }
     } catch (error) {
       reason = 'exception:' + (error && error.message ? error.message : 'unknown');
     }
   }
 
-  if (!what) {
+  const now = new Date().toISOString();
+
+  // 生成失败时：已有北极星就原样保留，不拿垃圾覆盖它
+  if (!state) {
+    if (workspace && workspace.what) {
+      return { ok: true, id: workspace.id, what: workspace.what, content: workspace.content || '', via: 'local', reason, kept: true };
+    }
+    state = { what: fallbackSeed(lines), content: '' };
     via = 'local';
-    what = fallbackWhat(lines);
-    items = [];
   }
 
-  const now = new Date().toISOString();
   const docId = (workspace && workspace.docId)
     ? workspace.docId
     : 'd-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-  const body = renderCardDoc(what, items, now);
+  const body = renderCardDoc(state.what, state.content, now);
   const record = {
     ...(workspace || {}),
     id: workspace ? workspace.id : newWorkspaceId(),
     sessions: workspace ? workspace.sessions : [sessionId],
     fingerprint: workspace && workspace.fingerprint ? workspace.fingerprint : print.hash,
     fingerprintHint: workspace && workspace.fingerprintHint ? workspace.fingerprintHint : print.hint,
-    what,
-    items,
-    title: what.slice(0, 60),
-    summary: items.map(item => item.dim + '：' + item.text).join('\n'),
+    what: state.what,
+    content: state.content,
+    title: state.what.slice(0, 60),
+    summary: state.content,
     state: 'draft',
     docId,
     rev: workspace ? (workspace.rev || 1) + 1 : 1,
@@ -1033,7 +1017,7 @@ export async function summarizeWorkspace(ctx, store, turnState, args, settings) 
     });
   }
   appendWorkspace(store.dataDir, record);
-  return { ok: true, id: record.id, what, items, via, reason, chunks: chunks.length };
+  return { ok: true, id: record.id, what: state.what, content: state.content, via, reason, chunks: chunks.length };
 }
 
 /** 人手改草稿：标题 + 摘要，两个地方（草稿箱、中心卡）都走这里。 */
@@ -1050,16 +1034,14 @@ export function saveWorkspace(ctx, store, args) {
   const what = typeof args.what === 'string' && args.what.trim()
     ? args.what.trim()
     : (workspace.what || workspace.title || '');
-  const items = Array.isArray(args.items)
-    ? args.items
-      .map(item => ({ dim: String(item && item.dim || '').toLowerCase(), text: String(item && item.text || '').trim() }))
-      .filter(item => ['why', 'who', 'when', 'where', 'how'].includes(item.dim) && item.text)
-    : (Array.isArray(workspace.items) ? workspace.items : []);
-  const summary = items.map(item => item.dim + '：' + item.text).join(String.fromCharCode(10));
+  const content = typeof args.content === 'string'
+    ? args.content.trim()
+    : (workspace.content || workspace.summary || '');
+  const summary = content;
   const title = what.slice(0, 60);
   const now = new Date().toISOString();
   const docId = workspace.docId || '';
-  const body = renderCardDoc(what, items, now);
+  const body = renderCardDoc(what, content, now);
   if (docId) writeDocFile(store.dataDir, docId, body);
   if (docId) {
     appendDocIndex(store.dataDir, {
@@ -1068,8 +1050,8 @@ export function saveWorkspace(ctx, store, args) {
       time: now, bytes: summary.length, state: 'draft', note: '工作区草稿'
     });
   }
-  appendWorkspace(store.dataDir, { ...workspace, what, items, title, summary, docId, updatedAt: now, rev: (workspace.rev || 1) + 1 });
-  return { ok: true, id: workspace.id, what, items, docId, updatedAt: now };
+  appendWorkspace(store.dataDir, { ...workspace, what, content, title, summary, docId, updatedAt: now, rev: (workspace.rev || 1) + 1 });
+  return { ok: true, id: workspace.id, what, content, docId, updatedAt: now };
 }
 
 export function closeWorkspace(ctx, store, turnState, args, settings) {

@@ -90,7 +90,7 @@ export function createTools(store, options = {}) {
         const now = new Date().toISOString();
         if (existing) {
           appendWorkspace(store.dataDir, {
-            ...existing, what: title, title, summary, updatedAt: now, rev: (existing.rev || 1) + 1
+            ...existing, what: title, content: summary, title, summary, updatedAt: now, rev: (existing.rev || 1) + 1
           });
           return { id: existing.id, title, state: existing.state || 'draft', created: false };
         }
@@ -99,9 +99,9 @@ export function createTools(store, options = {}) {
           v: 1,
           id,
           what: title,
+          content: summary,
           title,
           summary,
-          items: [],
           state: 'draft',
           sessions: [sessionId],
           docId: '',
