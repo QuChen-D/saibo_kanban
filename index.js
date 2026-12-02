@@ -728,15 +728,15 @@ export function timelineText(cards, includeChores) {
 }
 
 /**
- * 写中心卡这一步没有现成提示词可抄，所以只写任务本身，不写任何「不要写什么」。
+ * 写中心卡这一步没有现成提示词可抄，所以只写任务本身。
  *
- * 试过清单式禁令（「不写实现手段：怎么缓存、花多少钱、到哪个版本…」）：时灵时不灵，
- * 因为那是在跟材料的自然后果打架。摘要按 DSH 的编排交回去之后，禁令就不需要了。
+ * 第 3 行那半句「只输出两行文字，不要调用任何工具」不是禁令，是防跑偏：
+ * 材料里全是助手的干活记录，不点明「你在写东西」，模型会当成接着干活、直接吐工具调用。
  */
 const CARD_PROMPT = [
   '据此写出这段对话的中心卡。',
-  '少说废话，多说人话。',
-  '输出两行：',
+  '中心卡要说清这个工作区要做什么：标题一句话说清要做什么，内容用大白话讲清为什么做、谁做、什么时候、在哪、怎么做；有什么说什么，没有的不硬凑。',
+  '只输出两行文字，不要调用任何工具。少说废话，多说人话。',
   '标题：一句话',
   '内容：一段话'
 ].join(String.fromCharCode(10));
@@ -831,51 +831,51 @@ function textOfContent(content) {
  * 工具那部分挂到同一轮的助手块里，这样 user/assistant 还是交替的，
  * 一条消息既能单独切段，也不会把工具结果和它对应的调用拆散。
  */
-export function conversationFromSessionFile(store, sessionId) {
+/** 每轮助手只留第一句，上限 90 字——成功案例里就是这么抽的。 */
+function firstSentenceOf(text) {
+  const line = String(text || '').replace(/\s+/g, ' ').trim();
+  const match = line.match(/^(.{0,90}?[。！？.!?])/);
+  return (match ? match[1] : line.slice(0, 90)).trim();
+}
+
+/**
+ * 意图流：每条用户原话（全文）+ 每轮助手的第一句。
+ *
+ * 这是成功案例第一步的材料形状：这个会话 403 行、38,712 字符。
+ * 思考、工具调用、工具结果一律不要——它们占了原文 95% 以上，对「这个人要什么」没贡献。
+ */
+export function intentStreamFromSessionFile(store, sessionId) {
   const file = findSessionFile(store, sessionId);
   if (!file) return [];
   const text = decompressSession(file);
   if (!text) return [];
   const out = [];
+  let turn = 0;
   for (const line of text.split(LF)) {
     if (!line) continue;
     let rec;
     try { rec = JSON.parse(line); } catch { continue; }
-
-    // 工具调用 / 工具结果：并进当前这条助手消息
-    if (rec.type === 'tool/call' || rec.type === 'tool/result') {
-      const prev = out[out.length - 1];
-      if (!prev || prev.role !== 'assistant') continue;
-      const data = rec.data || {};
-      if (rec.type === 'tool/call') {
-        const args = typeof data.arguments === 'string' ? data.arguments : JSON.stringify(data.arguments || {});
-        prev.text += LF + '[调用 ' + (data.name || '?') + ' ' + String(args).slice(0, 4000) + ']';
-      } else {
-        const body = textOfContent((data.message && data.message.content) || data.content);
-        if (body) prev.text += LF + '[结果] ' + body;
-      }
-      prev.seq = Number(rec.seq) || prev.seq;
-      continue;
-    }
-
+    if (rec.type === 'turn/start') { turn += 1; continue; }
     if (rec.type !== 'user/message' && rec.type !== 'assistant/message') continue;
     const content = (rec.data && rec.data.message && rec.data.message.content) || (rec.data && rec.data.content);
-    const body = textOfContent(content);
-    const role = rec.type === 'user/message' ? 'user' : 'assistant';
-    if (body && body.trim().startsWith('This is an automatically generated checkpoint')) continue;
-    if (role === 'user' && isRuntimeOnly(body)) continue;
-    const clean = body ? String(cleanUserText(body)).trim() : '';
-    // 只调工具、没写正文的助手消息也要占一个位，否则它的工具调用和结果没处挂
-    if (!clean && role === 'user') continue;
-    const prev = out[out.length - 1];
-    if (prev && prev.role === role) {
-      if (clean) prev.text += (prev.text ? LF : '') + clean;
-      prev.seq = Number(rec.seq) || prev.seq;
+    const body = textOfContent(content).trim();
+    if (!body) continue;
+    if (body.startsWith('This is an automatically generated checkpoint')) continue;
+    const seq = Number(rec.seq) || 0;
+    if (rec.type === 'user/message') {
+      if (isRuntimeOnly(body)) continue;
+      const clean = String(cleanUserText(body)).trim();
+      if (!clean) continue;
+      out.push({ seq, turn, role: 'user', text: clean });
       continue;
     }
-    out.push({ seq: Number(rec.seq) || 0, role, text: clean });
+    const prev = out[out.length - 1];
+    if (prev && prev.role === 'assistant' && prev.turn === turn) { prev.seq = seq; continue; }
+    const clean = firstSentenceOf(cleanUserText(body));
+    if (!clean) continue;
+    out.push({ seq, turn, role: 'assistant', text: clean });
   }
-  return out.filter(message => message.text);
+  return out;
 }
 
 /**
@@ -883,7 +883,7 @@ export function conversationFromSessionFile(store, sessionId) {
  * 盘上没有（测试、或会话还没落盘）才退回运行时那份，游标按序号算。
  */
 export function conversationOf(ctx, store, sessionId) {
-  const fromDisk = conversationFromSessionFile(store, sessionId);
+  const fromDisk = intentStreamFromSessionFile(store, sessionId);
   if (fromDisk.length) return { source: 'disk', messages: fromDisk };
   const messages = sessionMessages(ctx, sessionId);
   const out = [];
@@ -916,8 +916,9 @@ export function chunkLines(lines, perChunk) {
   return chunks.length ? chunks : [[]];
 }
 
+/** 没模型时的兜底：拿这个人最早说的那句当标题，别拿最后一条（那多半是刚改的一句话）。 */
 function fallbackSeed(lines) {
-  for (let i = lines.length - 1; i >= 0; i -= 1) {
+  for (let i = 0; i < lines.length; i += 1) {
     if (lines[i] && lines[i].role === 'user' && lines[i].text) return lines[i].text.slice(0, 60);
   }
   return '未命名工作区';
@@ -927,11 +928,18 @@ function renderCardDoc(what, content, now) {
   return ['# ' + what, '', '> 草稿 · ' + now, '', content, ''].join(LF);
 }
 /**
- * 摘要怎么交回去：照 DSH 的编排原样——声明 + <compacted-summary> 包住的整份摘要。
- * 不挑节、不裁、不加禁令。挑节和禁令都是我先前自己编的，把卡片写歪的正是这个。
+ * 写卡的材料：答案（摘要，按 DSH 的编排包好）+ 意图流全文。
+ * 这就是成功案例那一步——先有答案，再把 400 多行原话读完，最后动笔。
  */
-function renderCardMaterial(summary) {
-  return frameCheckpoint(summary);
+function renderCardMaterial(summary, intentLines) {
+  const parts = [frameCheckpoint(summary)];
+  if (intentLines && intentLines.length) {
+    parts.push('');
+    parts.push('这是整段对话的意图流：每一行是一轮里这个人说的原话，以及那轮助手的第一句。');
+    parts.push('');
+    parts.push(intentLines.map(line => '[' + line.turn + '] ' + (line.role === 'user' ? '用户：' : '助手：') + line.text).join(LF));
+  }
+  return parts.join(LF);
 }
 export { renderCardMaterial };
 
@@ -988,7 +996,8 @@ export async function summarizeWorkspace(ctx, store, turnState, args, settings) 
       const folded = await compactMessages({
         prior: summary,
         messages: fresh,
-        maxChars: Number.isFinite(settings && settings.workspaceCompactChars) ? settings.workspaceCompactChars : 1200000,
+        // 成功案例的做法：每 60 条用户消息一段
+        usersPerSegment: Number.isFinite(settings && settings.workspaceChunk) ? settings.workspaceChunk : 60,
         call: input => callModel({
           base, model, key, messages: input.messages,
           timeoutMs: input.timeoutMs, maxTokens: input.maxTokens
@@ -1023,11 +1032,12 @@ export async function summarizeWorkspace(ctx, store, turnState, args, settings) 
   if (useModel && key && summary) {
     try {
       const out = await callModel({
-        base, model, key, timeoutMs: 180000, maxTokens: 4000,
-        // 照 DSH 的顺序：checkpoint 一条 user，任务指令紧跟着一条 user，中间不隔 system
+        base, model, key, timeoutMs: 180000, maxTokens: 16000,
+        // 任务放 system，材料一条 user——放成「材料 + 后面一条指令」时，
+        // 模型会把材料当成还在进行的对话，直接接着调工具。
         messages: [
-          { role: 'user', content: renderCardMaterial(summary) },
-          { role: 'user', content: CARD_PROMPT }
+          { role: 'system', content: CARD_PROMPT },
+          { role: 'user', content: renderCardMaterial(summary, lines) }
         ]
       });
       if (out.text) {

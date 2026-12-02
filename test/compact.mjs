@@ -74,18 +74,29 @@ await ok('折叠：N=0 是一次，之后每次都是「旧摘要 + 增量」', 
     seen.push(input.messages);
     return { text: FULL };
   };
-  const first = await compactMessages({ messages: [{ role: 'user', text: '第一段' }], call });
+  const long = 'x'.repeat(600);
+  const first = await compactMessages({ messages: [{ role: 'user', text: '第一段' + long }], call });
   assert.ok(first.ok, first.reason);
   assert.equal(seen.length, 1);
   assert.equal(seen[0].length, 2, '第一次：对话 + 指令');
-  const second = await compactMessages({ prior: first.summary, messages: [{ role: 'user', text: '第二段' }], call });
-  assert.ok(second.ok);
+  const second = await compactMessages({ prior: first.summary, messages: [{ role: 'user', text: '第二段' + long }], call });
+  assert.ok(second.ok, second.reason);
   assert.equal(seen.length, 2);
   assert.equal(seen[1].length, 3, '第二次：旧摘要 + 增量 + 指令');
   assert.ok(seen[1][0].content.includes('<compacted-summary>'), '第二次要把旧摘要带上');
-  assert.equal(seen[1][1].content, '第二段');
-  assert.ok(!seen[1].some(item => item.content === '第一段'), '旧内容不必重发，成本才压得住');
+  assert.ok(seen[1][1].content.startsWith('第二段'));
+  assert.ok(!seen[1].some(item => item.content.startsWith('第一段')), '旧内容不必重发，成本才压得住');
   assert.equal(seen[1][2].content, COMPACT_PROMPT);
+});
+
+await ok('摘要比原文大，就判失败，不拿它当结果', async () => {
+  const out = await compactMessages({
+    messages: [{ role: 'user', text: '短' }],
+    call: async () => ({ text: FULL })
+  });
+  assert.equal(out.ok, false);
+  assert.equal(out.summary, '');
+  assert.ok(out.reason.startsWith('not-smaller'), out.reason);
 });
 
 await ok('模型不给摘要就报错，不拿空字符串当结果', async () => {
