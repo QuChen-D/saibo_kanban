@@ -74,8 +74,11 @@ export function apply(ctx, config) {
       trackTurn(store, turnState, session, event);
       if (event && event.type === 'turn/end') {
         const state = turnState.get(session && session.id);
-        if (state) {
-          void harvestTips(ctx, store, settings, session.id, state.userText, state.assistantText, state.startTime);
+        if (state && session) {
+          const id = session.id;
+          const job = harvestTips(ctx, store, settings, id, state.userText, state.assistantText, state.startTime)
+            .finally(() => { if (harvestInFlight.get(id) === job) harvestInFlight.delete(id); });
+          harvestInFlight.set(id, job);
         }
       }
     } catch { /* 不影响对话 */ }
@@ -428,12 +431,16 @@ export function workspaceView(ctx, store, turnState, args, settings) {
   // 圈：以中心卡 + 最近一轮贴士为查询包，给所有贴士打分。
   // 最近一轮的贴士不管分值都在圈内；其余按分值过阈值。圈内不设数量上限。
   const allTips = readTips(store.dataDir);
+  // 「最近一轮」只能算这个会话的——贴士是全局池子，别的对话的最后一轮不能顶掉这里的。
   let lastTurnAt = '';
   for (const tip of allTips) {
-    const at = tip.source && tip.source.turnStartedAt ? tip.source.turnStartedAt : '';
+    if (!tip.source || tip.source.sessionId !== sessionId) continue;
+    const at = tip.source.turnStartedAt ? tip.source.turnStartedAt : '';
     if (at > lastTurnAt) lastTurnAt = at;
   }
-  const recentIds = allTips.filter(tip => tip.source && tip.source.turnStartedAt === lastTurnAt).map(tip => tip.id);
+  const recentIds = allTips
+    .filter(tip => tip.source && tip.source.sessionId === sessionId && tip.source.turnStartedAt === lastTurnAt)
+    .map(tip => tip.id);
   const query = [focus ? focus.what : '', focus ? focus.content : '', ...allTips.filter(t => recentIds.includes(t.id)).map(t => t.text)].join(LF);
   const dismissedBy = new Map();
   for (const entry of readDismiss(store.dataDir)) {
@@ -975,6 +982,9 @@ export async function summarizeWorkspace(ctx, store, turnState, args, settings) 
   const sessionId = typeof args.sessionId === 'string' ? args.sessionId : '';
   if (!sessionId) throw new BoardError('NO_SESSION', '缺少会话 id');
 
+  // 刷新要带着最后一轮的贴士一起更新：先等这一轮收完，再算圈。
+  await settleHarvest(sessionId, 20000);
+
   const print = workspaceFingerprint(ctx, sessionId);
   const workspace = resolveWorkspace(store.dataDir, sessionId, print.hash, print.hint);
   const conversation = conversationOf(ctx, store, sessionId);
@@ -1179,6 +1189,12 @@ export function closeWorkspace(ctx, store, turnState, args, settings) {
 }
 
 /**
+ * 正在收贴士的那几轮，按会话记着。
+ * 刷新的时候要等它落地——否则你点得快一点，最后一轮的贴士还没写完，圈里就没有它。
+ */
+const harvestInFlight = new Map();
+
+/**
  * 一轮结束，把这一轮的用户话和助手回复高度浓缩成贴士。
  *
  * 不设排除项：写的时候不筛，用的时候才筛（圈按分值切）。筛的位置放错了就会漏关键信息。
@@ -1219,6 +1235,20 @@ async function harvestTips(ctx, store, settings, sessionId, userText, assistantT
       });
     }
   } catch { /* 静默 */ }
+}
+
+/** 等这个会话正在收的那一轮落盘，最多等 ms。刷新用。 */
+async function settleHarvest(sessionId, ms) {
+  const pending = harvestInFlight.get(sessionId);
+  if (!pending) return false;
+  let timer = null;
+  const timeout = new Promise(resolve => { timer = setTimeout(() => resolve('timeout'), ms || 20000); });
+  try {
+    await Promise.race([pending, timeout]);
+    return true;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 /** 记录每轮起点、最后一条助手消息，轮末算改动、顺便收贴士。 */
