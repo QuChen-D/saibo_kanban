@@ -45,14 +45,6 @@ function recallIndexFor(store) {
   return index;
 }
 
-const BOARD_WORK_HINT = [
-  '看板：',
-  '- 工作区还在进行中时，不要新增看板条目，也不要调 board_focus 改中心卡。',
-  '- 过程中冒出来的想法、判断、设计、踩到的坑，直接写在回复里就行，插件会把它们收成贴士。',
-  '- 中心卡只在刷新时变；看板条目只在收口（完结 / 搁置 / 待办）时产生。',
-  '- 收口时把这件事整理成一条能单独读懂的记录：正文第一行写结论，最后一行写「归属：<中心 id>」。'
-].join('\n');
-
 export function apply(ctx, config) {
   const settings = config && typeof config === 'object' ? config : {};
   const dataDir = typeof settings.dataDir === 'string' && settings.dataDir.trim()
@@ -66,20 +58,15 @@ export function apply(ctx, config) {
     maxBriefChars: Number.isFinite(settings.maxBriefChars) ? settings.maxBriefChars : 4000
   });
 
+  // AI 只拿只读工具。看板是任务管理，只在收口（完结/搁置/待办）时由人触发产生；
+  // 中心卡只在刷新时变。写能力不在 AI 手里，就不存在「它会不会去写」这个问题。
+  const READ_ONLY_TOOLS = new Set(['board_brief', 'board_search']);
   for (const tool of tools) {
+    if (!READ_ONLY_TOOLS.has(tool.name)) continue;
     ctx.effect(() => ctx.tools.register(tool), `saibo-kanban: ${tool.name}`);
   }
 
-  {
-    const prompt = ctx.get('systemPrompt');
-    if (prompt) {
-      ctx.effect(() => prompt.section({
-        name: 'saibo-kanban:work',
-        order: 641,
-        text: BOARD_WORK_HINT
-      }), 'saibo-kanban: 看板协作约定');
-    }
-  }
+  // AI 手上没有写工具，也就不需要往提示词里写「怎么用」「不要用」——那是补丁。
 
   // 每轮开始时记录起点，轮末算出这轮改了哪些条目；顺便把这一轮收成贴士。
   ctx.effect(() => ctx.on('session/event', (session, event) => {
