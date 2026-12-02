@@ -594,11 +594,10 @@ function renderDoc({ title, view, related, changed }) {
 
 
 /**
- * 调一次模型；失败只回原因，不抛。
- * maxTokens 要按用途给：写中心卡几百 token 够，压摘要得给足——模型先思考，
- * 给少了它把额度全花在思考上，content 是空的，看起来就像「模型没回答」。
+ * 调一次模型；失败只回原因，不抛。messages 就是 OpenAI 那套 { role, content }。
+ * maxTokens 要按用途给：压摘要照 DSH 给到 headroom（65536），写卡片几千就够。
  */
-async function callModel({ base, model, key, system, user, timeoutMs, maxTokens }) {
+async function callModel({ base, model, key, messages, timeoutMs, maxTokens }) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs || 30000);
   try {
@@ -609,10 +608,7 @@ async function callModel({ base, model, key, system, user, timeoutMs, maxTokens 
         model,
         temperature: 0.3,
         max_tokens: Number.isFinite(maxTokens) && maxTokens > 0 ? maxTokens : 4000,
-        messages: [
-          { role: 'system', content: system },
-          { role: 'user', content: user }
-        ]
+        messages: Array.isArray(messages) ? messages : []
       }),
       signal: controller.signal
     });
@@ -829,6 +825,12 @@ function textOfContent(content) {
  * 不要思考、工具调用、工具结果——这个会话里它们占了 95.7% 的字，
  * 对「这个人到底要干什么」几乎没有贡献，却会把压缩成本抬十倍。
  */
+/**
+ * 会话全文，按 DSH 压缩材料那样读：用户原话、助手正文、工具调用、工具结果，全都要。
+ *
+ * 工具那部分挂到同一轮的助手块里，这样 user/assistant 还是交替的，
+ * 一条消息既能单独切段，也不会把工具结果和它对应的调用拆散。
+ */
 export function conversationFromSessionFile(store, sessionId) {
   const file = findSessionFile(store, sessionId);
   if (!file) return [];
@@ -839,24 +841,41 @@ export function conversationFromSessionFile(store, sessionId) {
     if (!line) continue;
     let rec;
     try { rec = JSON.parse(line); } catch { continue; }
+
+    // 工具调用 / 工具结果：并进当前这条助手消息
+    if (rec.type === 'tool/call' || rec.type === 'tool/result') {
+      const prev = out[out.length - 1];
+      if (!prev || prev.role !== 'assistant') continue;
+      const data = rec.data || {};
+      if (rec.type === 'tool/call') {
+        const args = typeof data.arguments === 'string' ? data.arguments : JSON.stringify(data.arguments || {});
+        prev.text += LF + '[调用 ' + (data.name || '?') + ' ' + String(args).slice(0, 4000) + ']';
+      } else {
+        const body = textOfContent((data.message && data.message.content) || data.content);
+        if (body) prev.text += LF + '[结果] ' + body;
+      }
+      prev.seq = Number(rec.seq) || prev.seq;
+      continue;
+    }
+
     if (rec.type !== 'user/message' && rec.type !== 'assistant/message') continue;
     const content = (rec.data && rec.data.message && rec.data.message.content) || (rec.data && rec.data.content);
     const body = textOfContent(content);
-    if (!body) continue;
-    if (body.trim().startsWith('This is an automatically generated checkpoint')) continue;
     const role = rec.type === 'user/message' ? 'user' : 'assistant';
+    if (body && body.trim().startsWith('This is an automatically generated checkpoint')) continue;
     if (role === 'user' && isRuntimeOnly(body)) continue;
-    const clean = String(cleanUserText(body)).trim();
-    if (!clean) continue;
+    const clean = body ? String(cleanUserText(body)).trim() : '';
+    // 只调工具、没写正文的助手消息也要占一个位，否则它的工具调用和结果没处挂
+    if (!clean && role === 'user') continue;
     const prev = out[out.length - 1];
     if (prev && prev.role === role) {
-      prev.text += LF + clean;
+      if (clean) prev.text += (prev.text ? LF : '') + clean;
       prev.seq = Number(rec.seq) || prev.seq;
       continue;
     }
     out.push({ seq: Number(rec.seq) || 0, role, text: clean });
   }
-  return out;
+  return out.filter(message => message.text);
 }
 
 /**
@@ -969,11 +988,10 @@ export async function summarizeWorkspace(ctx, store, turnState, args, settings) 
       const folded = await compactMessages({
         prior: summary,
         messages: fresh,
-        maxChars: Number.isFinite(settings && settings.workspaceCompactChars) ? settings.workspaceCompactChars : 200000,
-        timeoutMs: 240000,
+        maxChars: Number.isFinite(settings && settings.workspaceCompactChars) ? settings.workspaceCompactChars : 1200000,
         call: input => callModel({
-          base, model, key, system: input.system, user: input.user,
-          timeoutMs: input.timeoutMs, maxTokens: 16000
+          base, model, key, messages: input.messages,
+          timeoutMs: input.timeoutMs, maxTokens: input.maxTokens
         })
       });
       summarized = folded.segments;
@@ -1005,9 +1023,12 @@ export async function summarizeWorkspace(ctx, store, turnState, args, settings) 
   if (useModel && key && summary) {
     try {
       const out = await callModel({
-        base, model, key, timeoutMs: 60000,
-        system: CARD_PROMPT,
-        user: renderCardMaterial(summary)
+        base, model, key, timeoutMs: 180000, maxTokens: 4000,
+        // 照 DSH 的顺序：checkpoint 一条 user，任务指令紧跟着一条 user，中间不隔 system
+        messages: [
+          { role: 'user', content: renderCardMaterial(summary) },
+          { role: 'user', content: CARD_PROMPT }
+        ]
       });
       if (out.text) {
         const parsed = parseNorthStar(out.text);

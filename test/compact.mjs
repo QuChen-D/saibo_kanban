@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {
   CHECKPOINT_PREAMBLE, COMPACT_PROMPT, SUMMARY_CLOSE_TAG, SUMMARY_OPEN_TAG, SUMMARY_SECTIONS,
-  buildCompactPrompt, compactMessages, frameCheckpoint, intentSection,
+  buildCompactMessages, compactMessages, frameCheckpoint, intentSection,
   listSummaries, parseSummary, readSummary, segmentMessages, summaryPath, writeSummary
 } from '../lib/compact.js';
 
@@ -48,36 +48,44 @@ await ok('单条超长消息硬切，不整段吞掉', () => {
 });
 
 await ok('第一次压：prior 是空串，不带上一版', () => {
-  const prompt = buildCompactPrompt('', [{ role: 'user', text: '我要做一个看板' }]);
-  const head = prompt.slice(0, prompt.indexOf(COMPACT_PROMPT));
-  assert.ok(!head.includes('<compacted-summary>'), '第一次不该有旧摘要');
-  assert.ok(prompt.includes('我要做一个看板'));
-  assert.ok(prompt.endsWith(COMPACT_PROMPT), '指令要压在最后');
+  const messages = buildCompactMessages('', [{ role: 'user', text: '我要做一个看板' }]);
+  assert.equal(messages.length, 2, '对话一条 + 指令一条');
+  assert.equal(messages[0].role, 'user');
+  assert.ok(!messages[0].content.includes('<compacted-summary>'), '第一次不该有旧摘要');
+  assert.equal(messages[messages.length - 1].role, 'user', '指令是最后一条独立 user 消息');
+  assert.equal(messages[messages.length - 1].content, COMPACT_PROMPT, '指令一个字不改');
 });
 
-await ok('第二次压：旧摘要按 <compacted-summary> 摆在上面', () => {
-  const prompt = buildCompactPrompt('## Primary Request and Intent' + LF + '- 做看板', [{ role: 'user', text: '再来一段' }]);
-  const at = prompt.indexOf('<compacted-summary>');
-  assert.ok(at >= 0 && at < prompt.indexOf('再来一段'), '旧摘要要在新内容前面');
-  assert.ok(prompt.includes('</compacted-summary>'));
+await ok('第二次压：旧摘要按 <compacted-summary> 摆在第一条，角色保持交替', () => {
+  const messages = buildCompactMessages('## Primary Request and Intent' + LF + '- 做看板', [
+    { role: 'user', text: '再来一段' },
+    { role: 'assistant', text: '好的' }
+  ]);
+  assert.ok(messages[0].content.startsWith(CHECKPOINT_PREAMBLE), '旧摘要要带 DSH 那句声明');
+  assert.ok(messages[0].content.includes('<compacted-summary>'));
+  assert.deepEqual(messages.map(item => item.role), ['user', 'user', 'assistant', 'user']);
+  assert.equal(messages[1].content, '再来一段', '内容不能被改写');
+  assert.equal(messages[2].content, '好的');
 });
 
 await ok('折叠：N=0 是一次，之后每次都是「旧摘要 + 增量」', async () => {
   const seen = [];
   const call = async input => {
-    seen.push(input.user);
+    seen.push(input.messages);
     return { text: FULL };
   };
   const first = await compactMessages({ messages: [{ role: 'user', text: '第一段' }], call });
   assert.ok(first.ok, first.reason);
   assert.equal(seen.length, 1);
+  assert.equal(seen[0].length, 2, '第一次：对话 + 指令');
   const second = await compactMessages({ prior: first.summary, messages: [{ role: 'user', text: '第二段' }], call });
   assert.ok(second.ok);
   assert.equal(seen.length, 2);
-  const head = seen[1].slice(0, seen[1].indexOf(COMPACT_PROMPT));
-  assert.ok(head.includes('<compacted-summary>'), '第二次要把旧摘要带上');
-  assert.ok(head.includes('第二段'));
-  assert.ok(!head.includes('第一段'), '旧内容不必重发，成本才压得住');
+  assert.equal(seen[1].length, 3, '第二次：旧摘要 + 增量 + 指令');
+  assert.ok(seen[1][0].content.includes('<compacted-summary>'), '第二次要把旧摘要带上');
+  assert.equal(seen[1][1].content, '第二段');
+  assert.ok(!seen[1].some(item => item.content === '第一段'), '旧内容不必重发，成本才压得住');
+  assert.equal(seen[1][2].content, COMPACT_PROMPT);
 });
 
 await ok('模型不给摘要就报错，不拿空字符串当结果', async () => {
