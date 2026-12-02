@@ -1031,20 +1031,22 @@ export async function summarizeWorkspace(ctx, store, turnState, args, settings) 
     else if (!key) reason = 'empty-key';
   }
 
-  // 有满片就推进锚；一片都没满就什么都不做，一分钱不花
+  // 有满片就推进锚。还没定过锚的时候不挑片——手上有什么就先定一个，
+  // 否则新对话在攒满 10 条用户消息之前永远没有中心卡。
   if (useModel && key && fresh.length) {
     try {
       const { slices } = sliceByUsers(fresh, SLICE_USERS);
-      if (slices.length) {
+      const usable = slices.length ? slices : (anchorText ? [] : [fresh]);
+      if (usable.length) {
         const folded = await foldAnchor({
           prior: anchorText,
-          slices,
+          slices: usable,
           call: input => callModel({
             base, model, key, timeoutMs: 300000, maxTokens: 8000,
             messages: [{ role: 'system', content: input.system }, { role: 'user', content: input.user }]
           })
         });
-        slicesDone = slices.length;
+        slicesDone = usable.length;
         changedSlices = folded.steps.filter(step => step.changed).length;
         steps = steps.concat(folded.steps);
         if (folded.ok) {
@@ -1052,7 +1054,7 @@ export async function summarizeWorkspace(ctx, store, turnState, args, settings) 
           via = 'model';
           reason = '';
           reused = false;
-          lastSeq = slices[slices.length - 1].reduce((max, m) => Math.max(max, Number(m.seq) || 0), lastSeq);
+          lastSeq = usable[usable.length - 1].reduce((max, m) => Math.max(max, Number(m.seq) || 0), lastSeq);
           writeSummary(store.dataDir, sessionId, {
             sessionId,
             workspaceId: workspace ? workspace.id : '',
@@ -1078,6 +1080,9 @@ export async function summarizeWorkspace(ctx, store, turnState, args, settings) 
     if (parsed.what) { state = parsed; cardVia = via === 'local' ? 'cache' : via; }
   }
   if (!state && cached && cached.summary) state = cardFromSummary(cached.summary);
+  // 什么都没做也说清楚为什么，别让界面报「未知原因」
+  if (!reason && !state && useModel && key && !fresh.length) reason = 'no-new-messages';
+  if (!reason && !state && useModel && key && fresh.length && !anchorText) reason = 'anchor-empty';
 
   const now = new Date().toISOString();
 

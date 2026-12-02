@@ -1276,18 +1276,24 @@ window.__ModuleLoader__.load({
         setRefreshing(true);
         api('workspace.summarize', { sessionId })
           .then(result => {
-            const usedModel = !!(result && (result.card === 'model' || result.via === 'model'));
-            let head = '只用了本地摘要：' + ((result && result.reason) || '未知原因');
-            if (usedModel) {
-              head = result.reused
-                ? '沿用上次的压缩版，只重写了卡片'
-                : '重新压了 ' + ((result && result.segments) || 0) + ' 段，再写卡片';
+            const slices = (result && result.slices) || 0;
+            const changed = (result && result.changed) || 0;
+            let head;
+            if (result && result.card === 'model') {
+              head = slices
+                ? '重新定锚 ' + slices + ' 片' + (changed ? '，改了 ' + changed + ' 次' : '，没变')
+                : '重新定锚';
+            } else if (result && result.card === 'cache') {
+              head = slices ? '锚没变' : '沿用上次的锚（还没攒满 ' + 10 + ' 条用户消息）';
+            } else {
+              head = '没拿到锚：' + ((result && result.reason) || '未知原因');
             }
+            const okNote = !!(result && (result.card === 'model' || result.card === 'cache'));
             const note = head + ' · ' + hhmm(new Date().toISOString());
             wsPatch({ note });
             loadWorkspace(sessionId);
             if (noteTimer.current) clearTimeout(noteTimer.current);
-            noteTimer.current = setTimeout(() => wsPatch({ note: '' }), usedModel ? 5000 : 15000);
+            noteTimer.current = setTimeout(() => wsPatch({ note: '' }), okNote ? 5000 : 15000);
           })
           .catch(error => wsPatch({ error: error.message }))
           .finally(() => setRefreshing(false));
