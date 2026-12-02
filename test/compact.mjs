@@ -150,15 +150,6 @@ await ok('交回摘要的编排：DSH 那句声明 + <compacted-summary> 包住�
   assert.ok(framed.includes(FULL), '一个字都不能裁');
 });
 
-await ok('写卡的材料必须是整份摘要，不许挑节', async () => {
-  const { renderCardMaterial } = await import('../index.js');
-  const material = renderCardMaterial(FULL);
-  for (const section of SUMMARY_SECTIONS) {
-    assert.ok(material.includes('## ' + section), '少了这一节：' + section);
-  }
-  assert.ok(material.startsWith(CHECKPOINT_PREAMBLE), '要走 DSH 的编排，不是自己拼一段');
-});
-
 if (failures.length) {
   console.error(LF + failures.length + ' 项失败');
   process.exit(1);

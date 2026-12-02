@@ -22,8 +22,9 @@ import {
 } from './lib/workspaces.js';
 import { fingerprintOf, fingerprintHintOf } from './lib/fingerprint.js';
 import {
-  compactMessages, frameCheckpoint, intentSection, pendingMessages, readSummary, writeSummary
+  frameCheckpoint, intentSection, readSummary, writeSummary
 } from './lib/compact.js';
+import { SEED_PROMPT, SLICE_USERS, STEP_PROMPT, foldAnchor, sliceByUsers } from './lib/anchor.js';
 
 export const inject = ['tools', 'webServer'];
 
@@ -727,20 +728,6 @@ export function timelineText(cards, includeChores) {
   return lines;
 }
 
-/**
- * 写中心卡这一步没有现成提示词可抄，所以只写任务本身。
- *
- * 第 3 行那半句「只输出两行文字，不要调用任何工具」不是禁令，是防跑偏：
- * 材料里全是助手的干活记录，不点明「你在写东西」，模型会当成接着干活、直接吐工具调用。
- */
-const CARD_PROMPT = [
-  '据此写出这段对话的中心卡。',
-  '中心卡要说清这个工作区要做什么：标题一句话说清要做什么，内容用大白话讲清为什么做、谁做、什么时候、在哪、怎么做；有什么说什么，没有的不硬凑。',
-  '只输出两行文字，不要调用任何工具。少说废话，多说人话。',
-  '标题：一句话',
-  '内容：一段话'
-].join(String.fromCharCode(10));
-
 const LF = String.fromCharCode(10);
 
 function firstColon(line) {
@@ -927,21 +914,6 @@ function fallbackSeed(lines) {
 function renderCardDoc(what, content, now) {
   return ['# ' + what, '', '> 草稿 · ' + now, '', content, ''].join(LF);
 }
-/**
- * 写卡的材料：答案（摘要，按 DSH 的编排包好）+ 意图流全文。
- * 这就是成功案例那一步——先有答案，再把 400 多行原话读完，最后动笔。
- */
-function renderCardMaterial(summary, intentLines) {
-  const parts = [frameCheckpoint(summary)];
-  if (intentLines && intentLines.length) {
-    parts.push('');
-    parts.push('这是整段对话的意图流：每一行是一轮里这个人说的原话，以及那轮助手的第一句。');
-    parts.push('');
-    parts.push(intentLines.map(line => '[' + line.turn + '] ' + (line.role === 'user' ? '用户：' : '助手：') + line.text).join(LF));
-  }
-  return parts.join(LF);
-}
-export { renderCardMaterial };
 
 /** 没模型时的兜底：从摘要的「要什么」那节里拿第一句当标题。 */
 function cardFromSummary(summary) {
@@ -963,21 +935,26 @@ export async function summarizeWorkspace(ctx, store, turnState, args, settings) 
   const lines = conversation.messages;
   if (!lines.length) throw new BoardError('NO_MESSAGES', '这段对话还没法读出内容');
 
-  // 增量：会话文件只追加，seq 单调往上，从上次压到的位置往后接着压
+  // 增量：会话文件只追加，seq 单调往上。只处理「满 10 条用户消息」的片，
+  // 不满的那一截先留着，等下次有新消息再一起算。
   const cached = readSummary(store.dataDir, sessionId);
-  const fresh = pendingMessages(cached, conversation.source, lines);
-  const lastSeq = lines[lines.length - 1].seq;
+  const sameSource = Boolean(cached && cached.source === conversation.source);
+  const cursor = sameSource && Number.isFinite(Number(cached.cursorSeq)) ? Number(cached.cursorSeq) : -1;
+  const fresh = lines.filter(line => (Number(line.seq) || 0) > cursor);
 
   const useModel = !settings || settings.workspaceSummaryModel !== false;
-  let summary = cached && cached.summary ? cached.summary : '';
-  let via = cached ? 'cache' : 'local';
+  let anchorText = sameSource && cached && cached.anchor ? String(cached.anchor) : '';
+  let via = anchorText ? 'cache' : 'local';
   let reason = '';
-  let summarized = 0;
-  let reused = Boolean(cached && cached.summary && !fresh.length);
+  let slicesDone = 0;
+  let changedSlices = 0;
+  let steps = sameSource && cached && Array.isArray(cached.steps) ? cached.steps.slice() : [];
+  let lastSeq = cursor;
+  let reused = Boolean(anchorText) && fresh.length === 0;
 
   let key = '';
-  let base = (settings && settings.workspaceSummaryBaseUrl) || 'https://api.deepseek.com';
-  let model = (settings && settings.workspaceSummaryModelName) || 'deepseek-chat';
+  const base = (settings && settings.workspaceSummaryBaseUrl) || 'https://api.deepseek.com';
+  const model = (settings && settings.workspaceSummaryModelName) || 'deepseek-chat';
 
   if (useModel) {
     const credentials = ctx.get('credentials');
@@ -990,68 +967,53 @@ export async function summarizeWorkspace(ctx, store, turnState, args, settings) 
     else if (!key) reason = 'empty-key';
   }
 
-  // 只有真的有新话才重压；没有新增量就用盘上那一版，一分钱不花
+  // 有满片就推进锚；一片都没满就什么都不做，一分钱不花
   if (useModel && key && fresh.length) {
     try {
-      const folded = await compactMessages({
-        prior: summary,
-        messages: fresh,
-        // 成功案例的做法：每 60 条用户消息一段
-        usersPerSegment: Number.isFinite(settings && settings.workspaceChunk) ? settings.workspaceChunk : 60,
-        call: input => callModel({
-          base, model, key, messages: input.messages,
-          timeoutMs: input.timeoutMs, maxTokens: input.maxTokens
-        })
-      });
-      summarized = folded.segments;
-      if (folded.ok) {
-        summary = folded.summary;
-        via = 'model';
-        reason = '';
-        reused = false;
-        writeSummary(store.dataDir, sessionId, {
-          sessionId,
-          workspaceId: workspace ? workspace.id : '',
-          source: conversation.source,
-          cursorSeq: lastSeq,
-          summary,
-          segments: (cached && Number(cached.segments) ? Number(cached.segments) : 0) + summarized,
-          chars: summary.length
+      const { slices } = sliceByUsers(fresh, SLICE_USERS);
+      if (slices.length) {
+        const folded = await foldAnchor({
+          prior: anchorText,
+          slices,
+          call: input => callModel({
+            base, model, key, timeoutMs: 300000, maxTokens: 8000,
+            messages: [{ role: 'system', content: input.system }, { role: 'user', content: input.user }]
+          })
         });
-      } else {
-        reason = 'compact:' + folded.reason;
+        slicesDone = slices.length;
+        changedSlices = folded.steps.filter(step => step.changed).length;
+        steps = steps.concat(folded.steps);
+        if (folded.ok) {
+          anchorText = folded.anchor;
+          via = 'model';
+          reason = '';
+          reused = false;
+          lastSeq = slices[slices.length - 1].reduce((max, m) => Math.max(max, Number(m.seq) || 0), lastSeq);
+          writeSummary(store.dataDir, sessionId, {
+            sessionId,
+            workspaceId: workspace ? workspace.id : '',
+            source: conversation.source,
+            cursorSeq: lastSeq,
+            anchor: anchorText,
+            steps
+          });
+        } else {
+          reason = 'anchor:' + folded.reason;
+        }
       }
     } catch (error) {
-      reason = 'compact-exception:' + (error && error.message ? error.message : 'unknown');
+      reason = 'anchor-exception:' + (error && error.message ? error.message : 'unknown');
     }
   }
 
-  // 摘要有了，才写中心卡
+  // 锚本身就是中心卡：标题 + 内容，不再多写一次
   let state = null;
   let cardVia = 'local';
-  if (useModel && key && summary) {
-    try {
-      const out = await callModel({
-        base, model, key, timeoutMs: 180000, maxTokens: 16000,
-        // 任务放 system，材料一条 user——放成「材料 + 后面一条指令」时，
-        // 模型会把材料当成还在进行的对话，直接接着调工具。
-        messages: [
-          { role: 'system', content: CARD_PROMPT },
-          { role: 'user', content: renderCardMaterial(summary, lines) }
-        ]
-      });
-      if (out.text) {
-        const parsed = parseNorthStar(out.text);
-        if (parsed.what) { state = parsed; cardVia = 'model'; }
-        else reason = reason || ('shape:' + String(out.text).slice(0, 160));
-      } else {
-        reason = reason || (out.reason || 'empty-card');
-      }
-    } catch (error) {
-      reason = reason || ('card-exception:' + (error && error.message ? error.message : 'unknown'));
-    }
+  if (anchorText) {
+    const parsed = parseNorthStar(anchorText);
+    if (parsed.what) { state = parsed; cardVia = via === 'local' ? 'cache' : via; }
   }
-  if (!state && summary) state = cardFromSummary(summary);
+  if (!state && cached && cached.summary) state = cardFromSummary(cached.summary);
 
   const now = new Date().toISOString();
 
@@ -1097,7 +1059,7 @@ export async function summarizeWorkspace(ctx, store, turnState, args, settings) 
   appendWorkspace(store.dataDir, record);
   return {
     ok: true, id: record.id, what: state.what, content: state.content, via, card: cardVia, reason,
-    segments: summarized, cursorSeq: lastSeq, reused
+    slices: slicesDone, changed: changedSlices, cursorSeq: lastSeq, reused
   };
 }
 

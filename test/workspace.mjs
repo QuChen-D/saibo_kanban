@@ -284,34 +284,19 @@ await ok('不同的对话（开头不同）不会被认到别人的草稿', asyn
   assert.notEqual(b.id, a.id, '不同的对话必须是不同的草稿');
 });
 
-await ok('已经有压缩版：直接拿摘要出中心卡，不再重新压', async () => {
+await ok('盘上已经有锚：直接用它当中心卡，不再调模型', async () => {
   const dir7 = fs.mkdtempSync(path.join(os.tmpdir(), 'saibo-kanban-cache-'));
   const store7 = new Store({ dataDir: dir7, kinds }).load();
-  const summary = [
-    '## Primary Request and Intent',
-    '- 做一个 AI 与人共用的赛博看板插件，能当跨对话的记忆',
-    '## Key Technical Concepts',
-    '- JSONL 追加台账',
-    '## Files and Code',
-    '(none)',
-    '## Errors and Fixes',
-    '(none)',
-    '## Pending Jobs',
-    '(none)',
-    '## Current Work',
-    '(none)',
-    '## Next Step',
-    '(none)',
-    '## Critical Context',
-    '- 每次编辑都要能回滚'
+  const anchor = [
+    '标题：做一个 AI 与人共用的赛博看板插件',
+    '内容：跨对话的记忆，AI 写、人改，每次改动可回滚。'
   ].join(String.fromCharCode(10));
-  writeSummary(dir7, 's1', { cursorSeq: 4, source: 'context', summary });
+  writeSummary(dir7, 's1', { cursorSeq: 4, source: 'context', anchor, steps: [{ slice: 1, changed: true, kind: 'seed' }] });
 
   const out = await summarizeWorkspace(ctx, store7, new Map(), { sessionId: 's1' }, { workspaceSummaryModel: false });
   assert.equal(out.via, 'cache', '走了缓存就该说走了缓存');
-  assert.ok(out.what.includes('赛博看板'), '标题要从「这个人要什么」那节来，实际：' + out.what);
-  assert.ok(out.content.includes('跨对话'), '内容要从那一节来');
-  assert.ok(!out.content.includes('JSONL'), '后面的节不能混进中心卡');
+  assert.ok(out.what.includes('赛博看板'), '标题要用盘上的锚，实际：' + out.what);
+  assert.ok(out.content.includes('跨对话'), '内容要用盘上的锚');
 });
 
 await ok('增量：只把游标后面的新话拿去压，旧的不重发', () => {
