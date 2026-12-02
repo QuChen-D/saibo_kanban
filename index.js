@@ -24,7 +24,9 @@ import { fingerprintOf, fingerprintHintOf } from './lib/fingerprint.js';
 import {
   frameCheckpoint, intentSection, readSummary, writeSummary
 } from './lib/compact.js';
-import { SEED_PROMPT, SLICE_USERS, STEP_PROMPT, foldAnchor, sliceByUsers } from './lib/anchor.js';
+import {
+  SEED_PROMPT, SLICE_USERS, STEP_PROMPT, foldAnchor, isUnchangedText, sliceByUsers
+} from './lib/anchor.js';
 import {
   DEFAULT_THRESHOLD, TIP_PROMPT, appendDismiss, appendTip, buildCircle, parseTips, readDismiss, readTips
 } from './lib/tips.js';
@@ -74,9 +76,13 @@ export function apply(ctx, config) {
       trackTurn(store, turnState, session, event);
       if (event && event.type === 'turn/end') {
         const state = turnState.get(session && session.id);
-        if (state && session) {
+        if (session) {
           const id = session.id;
-          const job = harvestTips(ctx, store, settings, id, state.userText, state.assistantText, state.startTime)
+          // 优先从会话里取最后一轮；事件载荷里没带正文时这是唯一可靠的路子。
+          const fromSession = lastTurnTexts(session);
+          const userText = fromSession.user || (state && state.userText) || '';
+          const assistantText = fromSession.assistant || (state && state.assistantText) || '';
+          const job = harvestTips(ctx, store, settings, id, userText, assistantText, state && state.startTime)
             .finally(() => { if (harvestInFlight.get(id) === job) harvestInFlight.delete(id); });
           harvestInFlight.set(id, job);
         }
@@ -1000,6 +1006,8 @@ export async function summarizeWorkspace(ctx, store, turnState, args, settings) 
 
   const useModel = !settings || settings.workspaceSummaryModel !== false;
   let anchorText = sameSource && cached && cached.anchor ? String(cached.anchor) : '';
+  // 旧版本可能把「没变」本身存成了锚，这种缓存不能要，得重新定。
+  if (anchorText && isUnchangedText(anchorText)) anchorText = '';
   let via = anchorText ? 'cache' : 'local';
   let reason = '';
   let slicesDone = 0;
@@ -1198,22 +1206,34 @@ const harvestInFlight = new Map();
  * 一轮结束，把这一轮的用户话和助手回复高度浓缩成贴士。
  *
  * 不设排除项：写的时候不筛，用的时候才筛（圈按分值切）。筛的位置放错了就会漏关键信息。
- * 失败一律静默——收贴士不能影响对话。
+ * 失败一律静默，但要留一条排查记录——静默不是装作没发生。
  */
 async function harvestTips(ctx, store, settings, sessionId, userText, assistantText, startedAt) {
+  const trace = (stage, extra) => {
+    try {
+      fs.mkdirSync(store.dataDir, { recursive: true });
+      fs.appendFileSync(
+        path.join(store.dataDir, 'tips-debug.jsonl'),
+        JSON.stringify({ at: new Date().toISOString(), sessionId, stage, ...(extra || {}) }) + '\n',
+        'utf8'
+      );
+    } catch { /* 排查日志本身不能出事 */ }
+  };
+
   try {
     const user = String(userText || '').trim();
     const assistant = String(assistantText || '').trim();
-    if (!user && !assistant) return;
-    if (user.length + assistant.length < 40) return;
-    if (!settings || settings.workspaceTipsModel === false) return;
+    trace('start', { userChars: user.length, assistantChars: assistant.length });
+    if (!user && !assistant) { trace('skip', { why: 'no-text' }); return; }
+    if (user.length + assistant.length < 20) { trace('skip', { why: 'too-short' }); return; }
+    if (settings && settings.workspaceTipsModel === false) { trace('skip', { why: 'disabled' }); return; }
 
     const credentials = ctx.get('credentials');
     const resolved = credentials && typeof credentials.resolve === 'function'
       ? await credentials.resolve('DEEPSEEK_API_KEY')
       : null;
     const key = resolved && resolved.value ? String(resolved.value) : '';
-    if (!key) return;
+    if (!key) { trace('skip', { why: 'no-key' }); return; }
 
     const base = settings.workspaceSummaryBaseUrl || 'https://api.deepseek.com';
     const model = settings.workspaceSummaryModelName || 'deepseek-chat';
@@ -1224,7 +1244,7 @@ async function harvestTips(ctx, store, settings, sessionId, userText, assistantT
         { role: 'user', content: ['用户说：', user, '', '助手回复：', assistant].join(LF) }
       ]
     });
-    if (!out.text) return;
+    if (!out.text) { trace('skip', { why: 'empty-model', reason: out.reason }); return; }
 
     const tips = parseTips(out.text);
     for (const text of tips) {
@@ -1234,7 +1254,36 @@ async function harvestTips(ctx, store, settings, sessionId, userText, assistantT
         source: { sessionId, turnStartedAt: new Date(startedAt || Date.now()).toISOString() }
       });
     }
-  } catch { /* 静默 */ }
+    trace('done', { tips: tips.length });
+  } catch (error) {
+    trace('error', { message: error && error.message ? error.message : 'unknown' });
+  }
+}
+
+/** 从会话里取最后一轮的用户话和助手回复——比猜事件载荷的形状可靠。 */
+function lastTurnTexts(session) {
+  try {
+    const messages = session && typeof session.deriveMessages === 'function' ? session.deriveMessages() : [];
+    let user = '';
+    let assistant = '';
+    for (const message of messages || []) {
+      if (!message) continue;
+      const raw = messageText(message);
+      if (!raw) continue;
+      if (message.role === 'user') {
+        if (isRuntimeOnly(raw)) continue;
+        user = String(cleanUserText(raw)).trim();
+        assistant = '';
+        continue;
+      }
+      if (message.role !== 'assistant') continue;
+      const text = String(cleanUserText(raw)).trim();
+      if (text) assistant += (assistant ? LF : '') + text;
+    }
+    return { user, assistant };
+  } catch {
+    return { user: '', assistant: '' };
+  }
 }
 
 /** 等这个会话正在收的那一轮落盘，最多等 ms。刷新用。 */
