@@ -3,7 +3,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  COMPACT_PROMPT, SUMMARY_SECTIONS, buildCompactPrompt, compactMessages, intentSection,
+  CHECKPOINT_PREAMBLE, COMPACT_PROMPT, SUMMARY_CLOSE_TAG, SUMMARY_OPEN_TAG, SUMMARY_SECTIONS,
+  buildCompactPrompt, compactMessages, frameCheckpoint, intentSection,
   listSummaries, parseSummary, readSummary, segmentMessages, summaryPath, writeSummary
 } from '../lib/compact.js';
 
@@ -119,6 +120,24 @@ await ok('缓存：同一个会话重复写还是只有一份', () => {
   writeSummary(dir, 's2', { cursorSeq: 2, source: 'disk', summary: 'b' });
   assert.equal(listSummaries(dir).length, 1);
   assert.equal(readSummary(dir, 's2').cursorSeq, 2);
+});
+
+await ok('交回摘要的编排：DSH 那句声明 + <compacted-summary> 包住整份', () => {
+  assert.ok(CHECKPOINT_PREAMBLE.startsWith('This is an automatically generated checkpoint'), '声明要原样');
+  assert.ok(CHECKPOINT_PREAMBLE.includes('build on it without restating it'), '「不复述」是这句的用处');
+  const framed = frameCheckpoint(FULL);
+  assert.ok(framed.startsWith(CHECKPOINT_PREAMBLE), '声明在最前');
+  assert.ok(framed.includes(SUMMARY_OPEN_TAG) && framed.endsWith(SUMMARY_CLOSE_TAG), '整份摘要包在标签里');
+  assert.ok(framed.includes(FULL), '一个字都不能裁');
+});
+
+await ok('写卡的材料必须是整份摘要，不许挑节', async () => {
+  const { renderCardMaterial } = await import('../index.js');
+  const material = renderCardMaterial(FULL);
+  for (const section of SUMMARY_SECTIONS) {
+    assert.ok(material.includes('## ' + section), '少了这一节：' + section);
+  }
+  assert.ok(material.startsWith(CHECKPOINT_PREAMBLE), '要走 DSH 的编排，不是自己拼一段');
 });
 
 if (failures.length) {

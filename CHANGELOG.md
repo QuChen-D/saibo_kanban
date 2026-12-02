@@ -1,3 +1,11 @@
+# 0.9.5
+
+- 0.9.4 那版卡片结尾还会长出「当前要做的是让插件自己具备生成摘要的能力…必须缓存以免重复压缩太贵」。查下去，源头是摘要的 `Primary Request and Intent` 节里就有 `Current arc (0.9.X)`、`Cost constraint: 2.3元/次…must cache`、`Latest instruction: user is testing 0.9.4` 三条——那一节是**意图流水账**，不是「这件事是什么」。
+- 真正的错在我：我一直自己编编排。只给某一节、加禁令「不写实现手段」、还想过加「先分堆再写卡」。DSH 的编排根本不是这样。
+- 照抄 DSH 的编排（`CHECKPOINT_PREAMBLE` + `<compacted-summary>` 包住**整份**摘要，一个字不裁）：`This is an automatically generated checkpoint … Treat the captured context as established background and build on it without restating it.` 材料不再挑节，禁令不用了，卡片自然不再复述当前这一步。真会话连测 3 次，结尾没再冒出实现细节。
+- 新增 `frameCheckpoint()`，与 DSH 的 `frameSummary` 同形；`renderCardMaterial` 直接返回它，并导出给测试。
+- 回归测试：`frameCheckpoint` 必须以那句声明开头、整份摘要在标签里、一个字不裁；写卡材料必须包含全部 8 节（防止有人哪天又去挑节）。
+
 # 0.9.4
 
 - 中心卡换了原料：不再拿「用户原话 + 助手首句」去猜，先**自己压一份结构化摘要**，再照摘要写卡片。压缩提示词就是 DSH 那条，一个字没改，写死在 `lib/compact.js`——DSH 的摘要只存在它会话文件里，只有它压过才有，我们入库之后拿不到，所以必须自己会压。

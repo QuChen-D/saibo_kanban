@@ -22,7 +22,7 @@ import {
 } from './lib/workspaces.js';
 import { fingerprintOf, fingerprintHintOf } from './lib/fingerprint.js';
 import {
-  compactMessages, intentSection, pendingMessages, readSummary, writeSummary
+  compactMessages, frameCheckpoint, intentSection, pendingMessages, readSummary, writeSummary
 } from './lib/compact.js';
 
 export const inject = ['tools', 'webServer'];
@@ -911,14 +911,13 @@ function renderCardDoc(what, content, now) {
   return ['# ' + what, '', '> 草稿 · ' + now, '', content, ''].join(LF);
 }
 /**
- * 摆给模型看的只有「这个人要什么」那一节。
- * Critical Context 里有真规矩，但更多是这一轮的实现决定，给了就会往卡里漏。
+ * 摘要怎么交回去：照 DSH 的编排原样——声明 + <compacted-summary> 包住的整份摘要。
+ * 不挑节、不裁、不加禁令。挑节和禁令都是我先前自己编的，把卡片写歪的正是这个。
  */
 function renderCardMaterial(summary) {
-  const intent = intentSection(summary);
-  if (intent) return '这个人提的要求：' + LF + intent;
-  return String(summary || '');
+  return frameCheckpoint(summary);
 }
+export { renderCardMaterial };
 
 /** 没模型时的兜底：从摘要的「要什么」那节里拿第一句当标题。 */
 function cardFromSummary(summary) {
