@@ -13,7 +13,7 @@ import {
 } from '../index.js';
 import { workspaceForSession, appendWorkspace, readWorkspaces } from '../lib/workspaces.js';
 import { pendingMessages, writeSummary } from '../lib/compact.js';
-
+import { appendTip } from '../lib/tips.js';
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'saibo-kanban-ws-'));
 const kinds = normalizeKinds(['task', 'decision', 'pitfall', 'design']);
 const store = new Store({ dataDir: dir, kinds }).load();
@@ -85,12 +85,27 @@ const ok = async (name, fn) => {
   console.log('  ok', name);
 };
 
-await ok('工作区返回话题和相关节点', () => {
+await ok('工作区返回话题；圈上现在放的是贴士，不是看板条目', () => {
   const out = workspaceView(ctx, store, turnState, { sessionId: 's1', messageId: 'm4' }, {});
   assert.equal(out.sessionId, 's1');
   assert.ok(out.topic.length > 0, '话题不能为空');
-  assert.ok(out.nodes.length >= 2, '至少要有本轮改动 + 一条相关条目');
+  assert.equal(out.nodes.length, 0, '这个会话还没收过贴士，圈应该是空的');
+  assert.ok(out.tipStats, '要把圈子统计交出来');
+  assert.equal(typeof out.tipStats.total, 'number');
   assert.ok(JSON.stringify(out).length > 0);
+});
+
+await ok('收了贴士之后，圈上就是贴士，按分值切', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'saibo-kanban-tips-'));
+  const store2 = new Store({ dataDir: dir, kinds }).load();
+  appendTip(dir, { text: '看板是任务管理，贴士是记忆碎片，混在一起两边都会脏', time: '2026-12-02T01:00:00.000Z', source: { sessionId: 's1', turnStartedAt: '2026-12-02T01:00:00.000Z' } });
+  appendTip(dir, { text: '今天的天气不错，适合出门散步', time: '2026-12-02T02:00:00.000Z', source: { sessionId: 's1', turnStartedAt: '2026-12-02T02:00:00.000Z' } });
+  const out = workspaceView(ctx, store2, turnState, { sessionId: 's1' }, {});
+  assert.ok(out.tips.length >= 1, '至少要把最近一轮的贴士带进圈');
+  assert.ok(out.tips.every(tip => tip.kind === 'tip'), '圈上只放贴士');
+  const recent = out.tips.filter(tip => tip.recent);
+  assert.ok(recent.length >= 1, '最近一轮的贴士不管分值都要在圈内');
+  assert.equal(out.tipStats.total, 2);
 });
 
 await ok('节点按权重降序，权重落在 0..1', () => {
@@ -105,19 +120,16 @@ await ok('节点按权重降序，权重落在 0..1', () => {
   }
 });
 
-await ok('本轮改动算满权并标 changed', () => {
+await ok('本轮改动还在 changes 里，但不再挂到圈上', () => {
   const out = workspaceView(ctx, store, turnState, { sessionId: 's1', messageId: 'm4' }, {});
-  const hit = out.nodes.find(node => node.id === a.id);
-  assert.ok(hit, '改动过的条目必须在图里');
-  assert.equal(hit.changed, true);
-  assert.equal(hit.w, 1);
-  assert.equal(out.changes.length, 1);
+  assert.equal(out.changes.length, 1, '本轮改动要照旧交出来');
+  assert.equal(out.nodes.some(node => node.id === a.id), false, '圈上只放贴士，不放看板条目');
 });
 
 await ok('不是最新那条助手消息时不给本轮改动', () => {
   const out = workspaceView(ctx, store, turnState, { sessionId: 's1', messageId: 'm2' }, {});
   assert.equal(out.changes.length, 0);
-  assert.equal(out.nodes.some(node => node.changed), false);
+  assert.equal(out.nodes.some(node => node.changed && node.kind !== 'tip'), false);
 });
 
 await ok('跳过运行时上下文，不把它当话题', () => {

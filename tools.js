@@ -42,7 +42,7 @@ export function createTools(store, options = {}) {
   return [
     {
       name: 'board_focus',
-      description: '写清这段对话在做什么：一句标题 + 一段说明。一个会话只有一个工作区，重复调用就是更新它。',
+      description: '只在工作区还没有中心卡时用一次，写下这段对话在做什么。已经有中心卡就不要再调——之后中心卡只由「刷新」或人来改。',
       parameters: {
         type: 'object',
         properties: {
@@ -62,7 +62,8 @@ export function createTools(store, options = {}) {
             id: { type: 'string' },
             title: { type: 'string' },
             state: { type: 'string' },
-            created: { type: 'boolean' }
+            created: { type: 'boolean' },
+            skipped: { type: 'string' }
           },
           required: ['id', 'title', 'state', 'created']
         },
@@ -88,9 +89,20 @@ export function createTools(store, options = {}) {
         } catch { /* 取不到就退回按 id 找 */ }
         const existing = resolveWorkspace(dataDir, sessionId, fingerprint, fingerprintHint);
         const now = new Date().toISOString();
+        if (existing && String(existing.what || '').trim()) {
+          // 已经有中心卡：AI 不能再改。中心卡只由「刷新」或人来改。
+          return {
+            id: existing.id,
+            title: existing.what,
+            state: existing.state || 'draft',
+            created: false,
+            skipped: '已有中心卡，只有刷新或人能改'
+          };
+        }
         if (existing) {
           appendWorkspace(store.dataDir, {
-            ...existing, what: title, content: summary, title, summary, updatedAt: now, rev: (existing.rev || 1) + 1
+            ...existing, what: title, content: summary, title, summary,
+            by: 'model:focus', updatedAt: now, rev: (existing.rev || 1) + 1
           });
           return { id: existing.id, title, state: existing.state || 'draft', created: false };
         }

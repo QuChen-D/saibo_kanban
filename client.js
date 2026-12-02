@@ -892,6 +892,9 @@ window.__ModuleLoader__.load({
 
       .skw-body { position:relative; display:flex; flex-direction:column; }
       .skw-canvas { position:relative; height:420px; }
+.skw-canvas-wrap { display:flex; flex-direction:column; gap:6px; }
+.skw-zoom { display:flex; align-items:center; gap:10px; font-size:11.5px; color:var(--dsw-alias-label-secondary,#6b7280); padding:0 4px; }
+.skw-zoom input[type=range] { flex:1; accent-color:var(--dsw-alias-brand-primary,#2563eb); }
       .skw-canvas svg { position:absolute; inset:0; width:100%; height:100%; overflow:visible; }
 
       .skw-self { position:absolute; display:flex; flex-direction:column; justify-content:center; gap:2px; padding:0 11px; background:linear-gradient(180deg,#fff,#f7f9ff); border:1px solid var(--dsw-alias-brand-primary,#2563eb); border-radius:12px; box-shadow:0 8px 24px rgba(37,99,235,.18); }
@@ -1160,7 +1163,12 @@ window.__ModuleLoader__.load({
       const canvasRef = useRef(null);
 
       const data = store.data;
-      const nodes = (data && Array.isArray(data.nodes)) ? data.nodes : [];
+      // 圈：最近一轮的贴士永远在圈内，其余按分值过阈值。滑块就是圈的大小。
+      const allTips = (data && Array.isArray(data.allTips)) ? data.allTips : [];
+      const [tipZoom, setTipZoom] = useState(0.35);
+      const nodes = allTips.length
+        ? allTips.filter(node => node.recent || (node.score || 0) >= tipZoom)
+        : ((data && Array.isArray(data.nodes)) ? data.nodes : []);
       const changes = (data && Array.isArray(data.changes)) ? data.changes : [];
 
       useEffect(() => {
@@ -1338,7 +1346,16 @@ window.__ModuleLoader__.load({
         const cx = size.w / 2;
         const cy = size.h / 2;
 
-        return h('div', { className: 'skw-canvas', ref: canvasRef },
+        return h('div', { className: 'skw-canvas-wrap' },
+          h('div', { className: 'skw-zoom' },
+            h('span', null, '圈 ' + nodes.length + '/' + allTips.length),
+            h('input', {
+              type: 'range', min: '0', max: '0.9', step: '0.05', value: String(tipZoom),
+              onChange: event => setTipZoom(Number(event.target.value))
+            }),
+            h('span', null, '分值 ≥ ' + tipZoom.toFixed(2))
+          ),
+          h('div', { className: 'skw-canvas', ref: canvasRef },
           h('svg', null, center ? items.map(it => h('line', {
             key: 'l' + it.node.id,
             x1: cx, y1: cy, x2: it.x, y2: it.y,
@@ -1410,6 +1427,7 @@ window.__ModuleLoader__.load({
               hover.meta ? h('div', { className: 'skw-tip-m' }, hover.meta) : null
             );
           })() : null
+        )
         );
       };
 

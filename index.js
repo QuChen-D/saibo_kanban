@@ -25,6 +25,9 @@ import {
   frameCheckpoint, intentSection, readSummary, writeSummary
 } from './lib/compact.js';
 import { SEED_PROMPT, SLICE_USERS, STEP_PROMPT, foldAnchor, sliceByUsers } from './lib/anchor.js';
+import {
+  DEFAULT_THRESHOLD, TIP_PROMPT, appendDismiss, appendTip, buildCircle, parseTips, readDismiss, readTips
+} from './lib/tips.js';
 
 export const inject = ['tools', 'webServer'];
 
@@ -44,9 +47,10 @@ function recallIndexFor(store) {
 
 const BOARD_WORK_HINT = [
   '看板：',
-  '- 开工时用 board_focus 把这件事讲清楚——做什么、为什么、谁来做、什么时候、在哪、怎么做，用人话，不要列字段。没变就不用写。',
-  '- 中途冒出的独立结论（决策、坑、设计、新任务）各记一张卡，正文最后一行写「归属：<中心 id>」。',
-  '- 只记能单独读懂的一句话结论，"我刚做了什么"不记。'
+  '- 工作区还在进行中时，不要新增看板条目，也不要调 board_focus 改中心卡。',
+  '- 过程中冒出来的想法、判断、设计、踩到的坑，直接写在回复里就行，插件会把它们收成贴士。',
+  '- 中心卡只在刷新时变；看板条目只在收口（完结 / 搁置 / 待办）时产生。',
+  '- 收口时把这件事整理成一条能单独读懂的记录：正文第一行写结论，最后一行写「归属：<中心 id>」。'
 ].join('\n');
 
 export function apply(ctx, config) {
@@ -77,9 +81,17 @@ export function apply(ctx, config) {
     }
   }
 
-  // 每轮开始时记录起点，轮末算出这轮改了哪些条目。
+  // 每轮开始时记录起点，轮末算出这轮改了哪些条目；顺便把这一轮收成贴士。
   ctx.effect(() => ctx.on('session/event', (session, event) => {
-    try { trackTurn(store, turnState, session, event); } catch { /* 不影响对话 */ }
+    try {
+      trackTurn(store, turnState, session, event);
+      if (event && event.type === 'turn/end') {
+        const state = turnState.get(session && session.id);
+        if (state) {
+          void harvestTips(ctx, store, settings, session.id, state.userText, state.assistantText, state.startTime);
+        }
+      }
+    } catch { /* 不影响对话 */ }
   }), 'saibo-kanban: 轮次跟踪');
 
   ctx.effect(() => ctx.webServer.register({
@@ -424,7 +436,45 @@ export function workspaceView(ctx, store, turnState, args, settings) {
       updatedAt: workspace.updatedAt || ''
     }
     : null;
-  const terms = displayTerms(ranked, 6);
+  const terms6 = displayTerms(ranked, 6);
+
+  // 圈：以中心卡 + 最近一轮贴士为查询包，给所有贴士打分。
+  // 最近一轮的贴士不管分值都在圈内；其余按分值过阈值。圈内不设数量上限。
+  const allTips = readTips(store.dataDir);
+  let lastTurnAt = '';
+  for (const tip of allTips) {
+    const at = tip.source && tip.source.turnStartedAt ? tip.source.turnStartedAt : '';
+    if (at > lastTurnAt) lastTurnAt = at;
+  }
+  const recentIds = allTips.filter(tip => tip.source && tip.source.turnStartedAt === lastTurnAt).map(tip => tip.id);
+  const query = [focus ? focus.what : '', focus ? focus.content : '', ...allTips.filter(t => recentIds.includes(t.id)).map(t => t.text)].join(LF);
+  const dismissedBy = new Map();
+  for (const entry of readDismiss(store.dataDir)) {
+    if (entry.workspaceId && workspace && entry.workspaceId !== workspace.id) continue;
+    dismissedBy.set(entry.tipId, (dismissedBy.get(entry.tipId) || 0) + 1);
+  }
+  const thresholdValue = Number.isFinite(settings.workspaceTipThreshold) ? settings.workspaceTipThreshold : DEFAULT_THRESHOLD;
+  const circle = buildCircle(allTips, query, { recentIds, threshold: thresholdValue });
+  const circleNode = (tip, index) => ({
+    id: tip.id,
+    title: String(tip.text || '').slice(0, 60),
+    body: String(tip.text || ''),
+    kind: 'tip',
+    status: 'tip',
+    statusLabel: tip.recent ? '刚记的' : '贴士',
+    scope: '',
+    rev: 1,
+    score: tip.score,
+    coverage: 0,
+    reason: '分值 ' + tip.score,
+    matched: [],
+    historyLine: '',
+    w: Number((0.35 + 0.65 * (tip.score || 0)).toFixed(2)),
+    changed: Boolean(tip.recent),
+    recent: Boolean(tip.recent),
+    dismissed: dismissedBy.get(tip.id) || 0,
+    order: index
+  });
 
   appendRecall(store.dataDir, {
     v: 1,
@@ -432,9 +482,9 @@ export function workspaceView(ctx, store, turnState, args, settings) {
     time: new Date().toISOString(),
     sessionId,
     messageId,
-    terms,
-    hitRows: nodes.filter(node => !node.changed).length,
-    candidateRows: nodes.length,
+    terms: terms6,
+    hitRows: circle.inCircle.length,
+    candidateRows: circle.total,
     injectText: '',
     injectTokens: 0,
     injected: false,
@@ -445,9 +495,18 @@ export function workspaceView(ctx, store, turnState, args, settings) {
     sessionId,
     topic,
     focus,
-    nodes,
+    nodes: circle.inCircle.map(circleNode),
+    tips: circle.inCircle.map(circleNode),
+    allTips: [...circle.inCircle, ...circle.outer].map(circleNode),
+    tipStats: {
+      total: circle.total,
+      inCircle: circle.inCircle.length,
+      outer: circle.outer.length,
+      threshold: circle.threshold,
+      lastTurn: lastTurnAt
+    },
     changes,
-    terms,
+    terms: terms6,
     threshold,
     stats: recallStats(store.dataDir, 1)
   };
@@ -1132,22 +1191,70 @@ export function closeWorkspace(ctx, store, turnState, args, settings) {
   return { mode, item: publicItem(item) };
 }
 
-/** 记录每轮起点、最后一条助手消息，轮末算改动。 */function trackTurn(store, turnState, session, event) {
+/**
+ * 一轮结束，把这一轮的用户话和助手回复高度浓缩成贴士。
+ *
+ * 不设排除项：写的时候不筛，用的时候才筛（圈按分值切）。筛的位置放错了就会漏关键信息。
+ * 失败一律静默——收贴士不能影响对话。
+ */
+async function harvestTips(ctx, store, settings, sessionId, userText, assistantText, startedAt) {
+  try {
+    const user = String(userText || '').trim();
+    const assistant = String(assistantText || '').trim();
+    if (!user && !assistant) return;
+    if (user.length + assistant.length < 40) return;
+    if (!settings || settings.workspaceTipsModel === false) return;
+
+    const credentials = ctx.get('credentials');
+    const resolved = credentials && typeof credentials.resolve === 'function'
+      ? await credentials.resolve('DEEPSEEK_API_KEY')
+      : null;
+    const key = resolved && resolved.value ? String(resolved.value) : '';
+    if (!key) return;
+
+    const base = settings.workspaceSummaryBaseUrl || 'https://api.deepseek.com';
+    const model = settings.workspaceSummaryModelName || 'deepseek-chat';
+    const out = await callModel({
+      base, model, key, timeoutMs: 120000, maxTokens: 4000,
+      messages: [
+        { role: 'system', content: TIP_PROMPT },
+        { role: 'user', content: ['用户说：', user, '', '助手回复：', assistant].join(LF) }
+      ]
+    });
+    if (!out.text) return;
+
+    const tips = parseTips(out.text);
+    for (const text of tips) {
+      appendTip(store.dataDir, {
+        text,
+        time: new Date().toISOString(),
+        source: { sessionId, turnStartedAt: new Date(startedAt || Date.now()).toISOString() }
+      });
+    }
+  } catch { /* 静默 */ }
+}
+
+/** 记录每轮起点、最后一条助手消息，轮末算改动、顺便收贴士。 */
+function trackTurn(store, turnState, session, event) {
   if (!session || !event) return;
   const sessionId = session.id;
   if (event.type === 'user/message') {
-    turnState.set(sessionId, { startTime: Date.now(), lastAssistantId: '', changes: [] });
+    const body = textOfContent((event.data && event.data.content) || (event.data && event.data.message && event.data.message.content));
+    const clean = body && !isRuntimeOnly(body) ? String(cleanUserText(body)).trim() : '';
+    turnState.set(sessionId, { startTime: Date.now(), lastAssistantId: '', changes: [], userText: clean, assistantText: '' });
     return;
   }
   if (event.type === 'assistant/message') {
-    const state = turnState.get(sessionId) || { startTime: Date.now(), lastAssistantId: '', changes: [] };
+    const state = turnState.get(sessionId) || { startTime: Date.now(), lastAssistantId: '', changes: [], userText: '', assistantText: '' };
     const message = event.data && event.data.message;
     state.lastAssistantId = message && message.id ? message.id : state.lastAssistantId;
+    const body = textOfContent(message && message.content);
+    if (body) state.assistantText = (state.assistantText ? state.assistantText + '\n' : '') + String(body).trim();
     turnState.set(sessionId, state);
     return;
   }
   if (event.type === 'turn/end') {
-    const state = turnState.get(sessionId) || { startTime: Date.now(), lastAssistantId: '', changes: [] };
+    const state = turnState.get(sessionId) || { startTime: Date.now(), lastAssistantId: '', changes: [], userText: '', assistantText: '' };
     state.changes = collectChanges(store, state.startTime);
     state.endedAt = Date.now();
     turnState.set(sessionId, state);
