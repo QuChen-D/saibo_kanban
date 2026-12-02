@@ -20,7 +20,7 @@ import { appendRecall, recallStats } from './lib/recall-log.js';
 import {
   workspaceForSession, listDrafts, appendWorkspace, readWorkspaces, newWorkspaceId, resolveWorkspace
 } from './lib/workspaces.js';
-import { fingerprintOf, fingerprintHintOf } from './lib/fingerprint.js';
+import { fingerprintOf, fingerprintHintOf, fingerprintOfText, fingerprintHintOfText } from './lib/fingerprint.js';
 import {
   frameCheckpoint, intentSection, readSummary, writeSummary
 } from './lib/compact.js';
@@ -223,7 +223,63 @@ function sessionMessages(ctx, sessionId) {
 }
 
 /** 这段对话的指纹；取不到消息就返回空，认领那一步会跳过。 */
-function workspaceFingerprint(ctx, sessionId) {
+/**
+ * 身份取「会话文件里的第一句原话」。
+ *
+ * 不能取 deriveMessages()：那是压缩之后的表面，第一条会变成 checkpoint，
+ * 指纹跟着变，换个会话 id 就认不回原来的工作区了。文件里的第一句永远不变。
+ * 只解到找到第一条就停，不把整个文件读完。
+ */
+function firstUserTextFromSessionFile(store, sessionId) {
+  const file = findSessionFile(store, sessionId);
+  if (!file) return '';
+  const buf = fs.readFileSync(file);
+  const hit = index => buf[index] === ZSTD_MAGIC[0] && buf[index + 1] === ZSTD_MAGIC[1]
+    && buf[index + 2] === ZSTD_MAGIC[2] && buf[index + 3] === ZSTD_MAGIC[3];
+  let start = -1;
+  for (let i = 0; i < buf.length - 3; i += 1) {
+    if (!hit(i)) continue;
+    if (start >= 0) {
+      const found = scanFramesForFirstUser(buf.subarray(start, i));
+      if (found) return found;
+    }
+    start = i;
+  }
+  if (start >= 0) {
+    try { return scanFramesForFirstUser(buf.subarray(start)) || ''; } catch { /* 坏帧 */ }
+  }
+  return '';
+}
+
+function scanFramesForFirstUser(frame) {
+  let text = '';
+  try { text = zlib.zstdDecompressSync(frame).toString('utf8'); } catch { return ''; }
+  for (const line of text.split(LF)) {
+    if (!line) continue;
+    let rec;
+    try { rec = JSON.parse(line); } catch { continue; }
+    if (rec.type !== 'user/message') continue;
+    const content = (rec.data && rec.data.content) || (rec.data && rec.data.message && rec.data.message.content);
+    const body = textOfContent(content).trim();
+    if (!body) continue;
+    if (body.startsWith('This is an automatically generated checkpoint')) continue;
+    if (isRuntimeOnly(body)) continue;
+    const clean = String(cleanUserText(body)).replace(/\s+/g, ' ').trim();
+    if (clean) return clean;
+  }
+  return '';
+}
+
+export { workspaceFingerprint };
+function workspaceFingerprint(ctx, sessionId, store) {
+  try {
+    if (store) {
+      const fromFile = firstUserTextFromSessionFile(store, sessionId);
+      if (fromFile) {
+        return { hash: fingerprintOfText(fromFile), hint: fingerprintHintOfText(fromFile) };
+      }
+    }
+  } catch { /* 读不到文件就退回运行时消息 */ }
   try {
     const messages = sessionMessages(ctx, sessionId);
     return { hash: fingerprintOf(messages), hint: fingerprintHintOf(messages) };
@@ -409,7 +465,7 @@ export function workspaceView(ctx, store, turnState, args, settings) {
   const nodes = [...byId.values()].sort((a, b) => b.w - a.w);
 
   // 工作区：AI 写过的中心摘要就是中心卡；顺带保证草稿文档已经落盘
-  const print = workspaceFingerprint(ctx, sessionId);
+  const print = workspaceFingerprint(ctx, sessionId, store);
   let workspace = resolveWorkspace(store.dataDir, sessionId, print.hash, print.hint);
   if (workspace && !workspace.docId) {
     const docId = `d-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
@@ -991,7 +1047,7 @@ export async function summarizeWorkspace(ctx, store, turnState, args, settings) 
   // 刷新要带着最后一轮的贴士一起更新：先等这一轮收完，再算圈。
   await settleHarvest(sessionId, 20000);
 
-  const print = workspaceFingerprint(ctx, sessionId);
+  const print = workspaceFingerprint(ctx, sessionId, store);
   const workspace = resolveWorkspace(store.dataDir, sessionId, print.hash, print.hint);
   const conversation = conversationOf(ctx, store, sessionId);
   const lines = conversation.messages;
@@ -1138,7 +1194,7 @@ export function saveWorkspace(ctx, store, args) {
   const id = typeof args.id === 'string' ? args.id : '';
   let workspace = id ? readWorkspaces(store.dataDir).find(item => item.id === id) : null;
   if (!workspace && sessionId) {
-    const print = workspaceFingerprint(ctx, sessionId);
+    const print = workspaceFingerprint(ctx, sessionId, store);
     workspace = resolveWorkspace(store.dataDir, sessionId, print.hash, print.hint);
   }
   if (!workspace) throw new BoardError('NO_WORKSPACE', '没有这个工作区');
