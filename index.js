@@ -28,7 +28,7 @@ import {
   SEED_PROMPT, SLICE_USERS, STEP_PROMPT, foldAnchor, isUnchangedText, sliceByUsers
 } from './lib/anchor.js';
 import {
-  DEFAULT_THRESHOLD, TIP_PROMPT, appendDismiss, appendTip, buildCircle, parseTips, readDismiss, readTips
+  DEFAULT_THRESHOLD, TIP_PROMPT, appendDismiss, appendTip, buildCircle, parseTips, readDismiss, readTips, tipsOfWorkspace
 } from './lib/tips.js';
 
 export const inject = ['tools', 'webServer'];
@@ -70,24 +70,26 @@ export function apply(ctx, config) {
 
   // AI 手上没有写工具，也就不需要往提示词里写「怎么用」「不要用」——那是补丁。
 
-  // 每轮开始时记录起点，轮末算出这轮改了哪些条目；顺便把这一轮收成贴士。
+  // 收到用户消息时，把「上一段 AI 输出 + 这几句用户话」收成贴士。
+  // 不放在轮末：轮末的 AI 输出还没被裁决，80% 会跑题，等用户下一句一定会同意或纠正。
   ctx.effect(() => ctx.on('session/event', (session, event) => {
+    if (process.env.SAIBO_DEBUG) console.error('[saibo] hook hit', event && event.type);
     try {
       trackTurn(store, turnState, session, event);
-      if (event && event.type === 'turn/end') {
-        const state = turnState.get(session && session.id);
-        if (session) {
-          const id = session.id;
-          // 优先从会话里取最后一轮；事件载荷里没带正文时这是唯一可靠的路子。
-          const fromSession = lastTurnTexts(session);
-          const userText = fromSession.user || (state && state.userText) || '';
-          const assistantText = fromSession.assistant || (state && state.assistantText) || '';
-          const job = harvestTips(ctx, store, settings, id, userText, assistantText, state && state.startTime)
-            .finally(() => { if (harvestInFlight.get(id) === job) harvestInFlight.delete(id); });
-          harvestInFlight.set(id, job);
-        }
+      if (event && event.type === 'user/message' && session) {
+        const pair = pendingPair(session);
+        if (!pair.user) return;
+        const id = session.id;
+        const print = workspaceFingerprint(ctx, id, store);
+        const workspace = ensureWorkspace(store, id, print, 'tips');
+        const state = turnState.get(id);
+        const job = harvestTips(ctx, store, settings, id, workspace.id, pair, state && state.startTime)
+          .finally(() => { if (harvestInFlight.get(id) === job) harvestInFlight.delete(id); });
+        harvestInFlight.set(id, job);
       }
-    } catch { /* 不影响对话 */ }
+    } catch (error) {
+      if (process.env.SAIBO_DEBUG) console.error('[saibo] session/event hook:', error);
+    }
   }), 'saibo-kanban: 轮次跟踪');
 
   ctx.effect(() => ctx.webServer.register({
@@ -271,6 +273,33 @@ function scanFramesForFirstUser(frame) {
 }
 
 export { workspaceFingerprint };
+
+/** 认领或新建草稿。贴士要挂宿主，所以这一步必须成功。 */
+function ensureWorkspace(store, sessionId, print, by) {
+  const found = resolveWorkspace(store.dataDir, sessionId, print.hash, print.hint);
+  if (found) return found;
+  const now = new Date().toISOString();
+  const created = {
+    v: 1,
+    id: newWorkspaceId(),
+    title: '',
+    summary: '',
+    what: '',
+    content: '',
+    state: 'draft',
+    sessions: [sessionId],
+    docId: '',
+    fingerprint: print.hash,
+    fingerprintHint: print.hint,
+    rev: 1,
+    createdAt: now,
+    updatedAt: now,
+    by: by || 'view'
+  };
+  appendWorkspace(store.dataDir, created);
+  return created;
+}
+
 function workspaceFingerprint(ctx, sessionId, store) {
   try {
     if (store) {
@@ -467,6 +496,8 @@ export function workspaceView(ctx, store, turnState, args, settings) {
   // 工作区：AI 写过的中心摘要就是中心卡；顺带保证草稿文档已经落盘
   const print = workspaceFingerprint(ctx, sessionId, store);
   let workspace = resolveWorkspace(store.dataDir, sessionId, print.hash, print.hint);
+  // 草稿在第一句话就该存在：贴士归属草稿，没有草稿贴士就没有宿主。
+  if (!workspace) workspace = ensureWorkspace(store, sessionId, print, 'view');
   if (workspace && !workspace.docId) {
     const docId = `d-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
     const body = [`# ${workspace.title}`, '', `> 草稿 · ${workspace.updatedAt || ''}`, '', workspace.summary || '', ''].join('\n');
@@ -492,7 +523,8 @@ export function workspaceView(ctx, store, turnState, args, settings) {
 
   // 圈：以中心卡 + 最近一轮贴士为查询包，给所有贴士打分。
   // 最近一轮的贴士不管分值都在圈内；其余按分值过阈值。圈内不设数量上限。
-  const allTips = readTips(store.dataDir);
+  // 只取这个草稿自己的贴士：贴士归属草稿，草稿归属对话，别的对话的东西不混进来。
+  const allTips = workspace ? tipsOfWorkspace(readTips(store.dataDir), workspace.id) : [];
   // 「最近一轮」只能算这个会话的——贴士是全局池子，别的对话的最后一轮不能顶掉这里的。
   let lastTurnAt = '';
   for (const tip of allTips) {
@@ -1264,29 +1296,67 @@ export function closeWorkspace(ctx, store, turnState, args, settings) {
 const harvestInFlight = new Map();
 
 /**
- * 一轮结束，把这一轮的用户话和助手回复高度浓缩成贴士。
+ * 收到用户消息时，取出「上一段 AI 输出 + 自那次输出之后的全部用户消息」。
  *
- * 不设排除项：写的时候不筛，用的时候才筛（圈按分值切）。筛的位置放错了就会漏关键信息。
- * 失败一律静默，但要留一条排查记录——静默不是装作没发生。
+ * 取 AI 侧的是整段（一轮里可能有多条 assistant 消息，工具调用中间也有），
+ * 只取最后一条会丢掉大部分内容。用户侧要连起来：用户可能连着说几句 AI 才回。
+ * 新会话第一条没有 N-1，AI 侧就是空。
  */
-async function harvestTips(ctx, store, settings, sessionId, userText, assistantText, startedAt) {
+function pendingPair(session) {
+  try {
+    const messages = session && typeof session.deriveMessages === 'function' ? session.deriveMessages() : [];
+    const users = [];
+    const assistants = [];
+    let phase = 0; // 0 收用户，1 收 AI；碰到更早的用户消息就停
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+      const message = messages[i];
+      if (!message) continue;
+      const raw = messageText(message);
+      if (!raw) continue;
+      if (message.role === 'user') {
+        if (isRuntimeOnly(raw)) continue;
+        if (phase === 1) break;
+        const clean = String(cleanUserText(raw)).trim();
+        if (clean) users.unshift(clean);
+        continue;
+      }
+      if (message.role !== 'assistant') continue;
+      const clean = String(cleanUserText(raw)).trim();
+      if (!clean) continue;
+      phase = 1;
+      assistants.unshift(clean);
+    }
+    return { assistant: assistants.join(LF), user: users.join(LF + LF) };
+  } catch {
+    return { assistant: '', user: '' };
+  }
+}
+
+/**
+ * 一轮结束（这里是收到用户消息那一刻），把这一对浓缩成贴士。
+ *
+ * 不设排除项：写的时候不筛，用的时候才筛。被否掉的方案也要记——AI 没有潜台词理解力，
+ * 不带理由它下次会重提。失败一律静默，但要留排查记录。
+ */
+async function harvestTips(ctx, store, settings, sessionId, workspaceId, pair, startedAt) {
   const trace = (stage, extra) => {
     try {
       fs.mkdirSync(store.dataDir, { recursive: true });
       fs.appendFileSync(
         path.join(store.dataDir, 'tips-debug.jsonl'),
-        JSON.stringify({ at: new Date().toISOString(), sessionId, stage, ...(extra || {}) }) + '\n',
+        JSON.stringify({ at: new Date().toISOString(), sessionId, workspaceId, stage, ...(extra || {}) }) + '\n',
         'utf8'
       );
     } catch { /* 排查日志本身不能出事 */ }
   };
 
   try {
-    const user = String(userText || '').trim();
-    const assistant = String(assistantText || '').trim();
+    const user = String((pair && pair.user) || '').trim();
+    const assistant = String((pair && pair.assistant) || '').trim();
     trace('start', { userChars: user.length, assistantChars: assistant.length });
-    if (!user && !assistant) { trace('skip', { why: 'no-text' }); return; }
+    if (!user) { trace('skip', { why: 'no-user' }); return; }
     if (user.length + assistant.length < 20) { trace('skip', { why: 'too-short' }); return; }
+    if (!workspaceId) { trace('skip', { why: 'no-workspace' }); return; }
     if (settings && settings.workspaceTipsModel === false) { trace('skip', { why: 'disabled' }); return; }
 
     const credentials = ctx.get('credentials');
@@ -1302,7 +1372,7 @@ async function harvestTips(ctx, store, settings, sessionId, userText, assistantT
       base, model, key, timeoutMs: 120000, maxTokens: 4000,
       messages: [
         { role: 'system', content: TIP_PROMPT },
-        { role: 'user', content: ['用户说：', user, '', '助手回复：', assistant].join(LF) }
+        { role: 'user', content: ['助手上一轮说：', assistant || '（这是第一轮，还没有助手的回复）', '', '用户这一轮回复：', user].join(LF) }
       ]
     });
     if (!out.text) { trace('skip', { why: 'empty-model', reason: out.reason }); return; }
@@ -1311,39 +1381,17 @@ async function harvestTips(ctx, store, settings, sessionId, userText, assistantT
     for (const text of tips) {
       appendTip(store.dataDir, {
         text,
+        workspaceId,
         time: new Date().toISOString(),
-        source: { sessionId, turnStartedAt: new Date(startedAt || Date.now()).toISOString() }
+        source: {
+          sessionId,
+          turnStartedAt: new Date(startedAt || Date.now()).toISOString()
+        }
       });
     }
     trace('done', { tips: tips.length });
   } catch (error) {
     trace('error', { message: error && error.message ? error.message : 'unknown' });
-  }
-}
-
-/** 从会话里取最后一轮的用户话和助手回复——比猜事件载荷的形状可靠。 */
-function lastTurnTexts(session) {
-  try {
-    const messages = session && typeof session.deriveMessages === 'function' ? session.deriveMessages() : [];
-    let user = '';
-    let assistant = '';
-    for (const message of messages || []) {
-      if (!message) continue;
-      const raw = messageText(message);
-      if (!raw) continue;
-      if (message.role === 'user') {
-        if (isRuntimeOnly(raw)) continue;
-        user = String(cleanUserText(raw)).trim();
-        assistant = '';
-        continue;
-      }
-      if (message.role !== 'assistant') continue;
-      const text = String(cleanUserText(raw)).trim();
-      if (text) assistant += (assistant ? LF : '') + text;
-    }
-    return { user, assistant };
-  } catch {
-    return { user: '', assistant: '' };
   }
 }
 

@@ -98,14 +98,29 @@ await ok('工作区返回话题；圈上现在放的是贴士，不是看板条�
 await ok('收了贴士之后，圈上就是贴士，按分值切', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'saibo-kanban-tips-'));
   const store2 = new Store({ dataDir: dir, kinds }).load();
-  appendTip(dir, { text: '看板是任务管理，贴士是记忆碎片，混在一起两边都会脏', time: '2026-12-02T01:00:00.000Z', source: { sessionId: 's1', turnStartedAt: '2026-12-02T01:00:00.000Z' } });
-  appendTip(dir, { text: '今天的天气不错，适合出门散步', time: '2026-12-02T02:00:00.000Z', source: { sessionId: 's1', turnStartedAt: '2026-12-02T02:00:00.000Z' } });
+  // 先让工作区存在（草稿在第一句话就该有），再挂贴士上去
+  const first = workspaceView(ctx, store2, turnState, { sessionId: 's1' }, {});
+  const ws = workspaceForSession(dir, 's1');
+  assert.ok(ws, '第一次看工作区就要有草稿');
+  appendTip(dir, { text: '看板是任务管理，贴士是记忆碎片，混在一起两边都会脏', workspaceId: first.focus.id, time: '2026-12-02T01:00:00.000Z', source: { sessionId: 's1', turnStartedAt: '2026-12-02T01:00:00.000Z' } });
+  appendTip(dir, { text: '今天的天气不错，适合出门散步', workspaceId: first.focus.id, time: '2026-12-02T02:00:00.000Z', source: { sessionId: 's1', turnStartedAt: '2026-12-02T02:00:00.000Z' } });
   const out = workspaceView(ctx, store2, turnState, { sessionId: 's1' }, {});
   assert.ok(out.tips.length >= 1, '至少要把最近一轮的贴士带进圈');
   assert.ok(out.tips.every(tip => tip.kind === 'tip'), '圈上只放贴士');
   const recent = out.tips.filter(tip => tip.recent);
   assert.ok(recent.length >= 1, '最近一轮的贴士不管分值都要在圈内');
   assert.equal(out.tipStats.total, 2);
+});
+
+await ok('别的草稿的贴士不会混进来', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'saibo-kanban-own-'));
+  const store3 = new Store({ dataDir: dir, kinds }).load();
+  const mine = workspaceView(ctx, store3, turnState, { sessionId: 's1' }, {});
+  appendTip(dir, { text: '属于 s1 的贴士', workspaceId: mine.focus.id, source: { sessionId: 's1', turnStartedAt: 't1' } });
+  appendTip(dir, { text: '不属于这里', workspaceId: 'w-别的草稿', source: { sessionId: 's2', turnStartedAt: 't1' } });
+  const out = workspaceView(ctx, store3, turnState, { sessionId: 's1' }, {});
+  assert.equal(out.tipStats.total, 1, '只能看到自己草稿的贴士，实际 ' + out.tipStats.total);
+  assert.ok(out.tips.every(tip => tip.body === '属于 s1 的贴士'));
 });
 
 await ok('节点按权重降序，权重落在 0..1', () => {

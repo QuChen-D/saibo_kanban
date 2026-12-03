@@ -67,13 +67,25 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'saibo-kanban-harvest-'));
 const { ctx, handlers, registered } = fakeCtx();
 apply(ctx, { dataDir: dir, kinds: ['task', 'decision', 'pitfall', 'design'] });
 
-const session = {
-  id: 's1',
-  deriveMessages: () => ([
-    { role: 'user', content: [{ type: 'text', text: '我们把中心卡改成每十片定一次锚，后面的只判断变没变。' }] },
-    { role: 'assistant', content: [{ type: 'text', text: '好，锚定在第一片，后面逐片问变没变，没变就保留。' }] }
-  ])
-};
+/**
+ * 收到用户消息那一刻的真实样子：最后一条是刚到的用户消息，
+ * 前面是上一段 AI 回复。收贴士取的是「上一段 AI + 这条用户话」。
+ */
+function sessionWith(pairs) {
+  return {
+    id: 's1',
+    deriveMessages: () => pairs.flatMap(([user, assistant]) => [
+      { role: 'user', content: [{ type: 'text', text: user }] },
+      ...(assistant ? [{ role: 'assistant', content: [{ type: 'text', text: assistant }] }] : [])
+    ])
+  };
+}
+
+const session = sessionWith([
+  ['第一句：我们做个看板插件。', '好，先做静态 demo。'],
+  // 最后这一对只有用户那句——它刚到，AI 还没回
+  ['我们把中心卡改成每十片定一次锚，后面的只判断变没变。', '']
+]);
 
 const emit = (type, data) => {
   for (const handler of handlers) {
