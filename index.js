@@ -30,6 +30,10 @@ import {
 import {
   TIP_BUDGET, TIP_PROMPT, appendDismiss, appendTip, parseTips, readDismiss, readTips, scoreTips, tipsOfWorkspace
 } from './lib/tips.js';
+import {
+  CONSOLIDATE_BUDGET, CONSOLIDATE_PROMPT, appendConsolidation, buildConsolidateMaterial,
+  latestDraft, parseConsolidation
+} from './lib/consolidate.js';
 
 export const inject = ['tools', 'webServer'];
 
@@ -177,6 +181,9 @@ async function dispatch(ctx, store, settings, turnState, method, args) {
     }
     case 'workspace.summarize': {
       return summarizeWorkspace(ctx, store, turnState, args, settings);
+    }
+    case 'workspace.consolidate': {
+      return consolidateWorkspace(ctx, store, args, settings);
     }
     case 'workspace.save': {
       return saveWorkspace(ctx, store, args);
@@ -598,6 +605,7 @@ export function workspaceView(ctx, store, turnState, args, settings) {
       ratio: tipBudget > 0 ? Number((tipTokens / tipBudget).toFixed(3)) : 0,
       lastTurn: lastTurnAt
     },
+    consolidation: latestDraft(store.dataDir, workspace.id),
     changes,
     terms: terms6,
     threshold,
@@ -1075,6 +1083,92 @@ function cardFromSummary(summary) {
   const what = (bullets[0] || '').replace(/^["「]|["」]$/g, '').slice(0, 80);
   if (!what) return null;
   return { what, content: intent.slice(0, 600) };
+}
+
+/**
+ * 收纳（前半段）：把本工作区的贴士压缩梳理成看板草案。
+ *
+ * 只生成、只落草案；不入看板库、不删贴士——那是后半段的事。
+ */
+export async function consolidateWorkspace(ctx, store, args, settings) {
+  const sessionId = typeof args.sessionId === 'string' ? args.sessionId : '';
+  if (!sessionId) throw new BoardError('NO_SESSION', '缺少会话 id');
+
+  const print = workspaceFingerprint(ctx, sessionId, store);
+  const workspace = ensureWorkspace(store, sessionId, print, 'consolidate');
+  const tips = tipsOfWorkspace(readTips(store.dataDir), workspace.id, workspace.sessions);
+  if (!tips.length) throw new BoardError('NO_TIPS', '这个工作区还没有贴士，没什么可收纳的');
+
+  // 贴士到预算为止（闸门就是 6000，不在这里做配比）
+  const picked = [];
+  let usedTokens = 0;
+  for (const tip of tips) {
+    const cost = estimateTokens(tip.text);
+    if (usedTokens + cost > CONSOLIDATE_BUDGET) break;
+    usedTokens += cost;
+    picked.push(tip);
+  }
+
+  // 相关看板：拿中心卡 + 贴士当查询，只取第一段
+  const parts = [
+    { text: String(workspace.what || '') + ' ' + String(workspace.content || ''), weight: 1 },
+    ...picked.slice(0, 40).map(tip => ({ text: tip.text, weight: 0.6 }))
+  ];
+  let related = [];
+  try {
+    const ranked = searchIndex(recallIndexFor(store), store.items, parts, { limit: 4, threshold: 1 });
+    related = ranked.map(hit => hitView(hit, store)).filter(Boolean);
+  } catch { /* 检索坏了也要能收纳 */ }
+
+  if (!settings || settings.workspaceSummaryModel === false) throw new BoardError('NO_MODEL', '没开模型，收纳需要模型');
+  const credentials = ctx.get('credentials');
+  const resolved = credentials && typeof credentials.resolve === 'function'
+    ? await credentials.resolve('DEEPSEEK_API_KEY')
+    : null;
+  const key = resolved && resolved.value ? String(resolved.value) : '';
+  if (!key) throw new BoardError('NO_KEY', '拿不到 DeepSeek 凭证，收纳需要模型');
+
+  const base = settings.workspaceSummaryBaseUrl || 'https://api.deepseek.com';
+  const model = settings.workspaceSummaryModelName || 'deepseek-chat';
+  const material = buildConsolidateMaterial({
+    what: workspace.what || '',
+    content: workspace.content || '',
+    tips: picked,
+    related
+  });
+
+  const out = await callModel({
+    base, model, key, timeoutMs: 300000, maxTokens: 32000,
+    messages: [
+      { role: 'system', content: CONSOLIDATE_PROMPT },
+      { role: 'user', content: material }
+    ]
+  });
+  if (!out.text) throw new BoardError('EMPTY', '模型没给出收纳结果：' + (out.reason || 'unknown'));
+
+  const entries = parseConsolidation(out.text);
+  if (!entries.length) throw new BoardError('SHAPE', '收纳结果解析不出来：' + String(out.text).slice(0, 160));
+
+  const draft = appendConsolidation(store.dataDir, {
+    workspaceId: workspace.id,
+    sessionId,
+    status: 'pending',
+    source: {
+      tips: picked.length,
+      tipTokens: usedTokens,
+      related: related.map(item => item.id),
+      model
+    },
+    entries
+  });
+
+  return {
+    ok: true,
+    draft,
+    tips: picked.length,
+    tokenIn: usedTokens,
+    related: related.length
+  };
 }
 
 export async function summarizeWorkspace(ctx, store, turnState, args, settings) {

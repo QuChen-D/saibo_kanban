@@ -1,6 +1,6 @@
 {
   "name": "saibo-kanban",
-  "version": "0.9.12",
+  "version": "0.9.13",
   "description": "AI 与人共用的活看板：草稿进收件箱、人做分拣、字段级修订可回滚，零 token 纠错。",
   "keywords": [
     "dsh",
@@ -54,7 +54,7 @@
   },
   "scripts": {
     "check": "node --check index.js && node --check core.js && node --check store.js && node --check tools.js",
-    "test": "node test/bom.mjs && node test/client-smoke.mjs && node test/fingerprint.mjs && node test/run.mjs && node test/workspace.mjs && node test/summarize.mjs && node test/compact.mjs && node test/anchor.mjs && node test/tips.mjs && node test/harvest.mjs && node test/layout.mjs",
+    "test": "node test/bom.mjs && node test/client-smoke.mjs && node test/fingerprint.mjs && node test/run.mjs && node test/workspace.mjs && node test/summarize.mjs && node test/compact.mjs && node test/anchor.mjs && node test/tips.mjs && node test/harvest.mjs && node test/consolidate.mjs && node test/layout.mjs",
     "import": "node bin/import.mjs"
   },
   "repository": {

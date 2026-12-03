@@ -938,6 +938,12 @@ window.__ModuleLoader__.load({
 
       .skw-list { padding:6px 10px 12px; max-height:420px; overflow:auto; }
       .skw-sect { display:flex; align-items:baseline; gap:8px; margin:8px 0 4px; padding-bottom:4px; border-bottom:1px solid var(--dsw-alias-border-l1,#e6e7eb); font-size:11px; font-weight:650; color:var(--dsw-alias-label-secondary,#6b7280); }
+.skw-draft { margin-bottom:6px; }
+.skw-draft-row { padding:6px 8px; border:1px solid var(--dsw-alias-border-l1,#e6e7eb); border-radius:8px; margin-bottom:5px; background:var(--dsw-alias-bg-layer-1,#fff); }
+.skw-draft-t { font-size:12px; font-weight:600; line-height:1.4; display:flex; gap:6px; }
+.skw-draft-n { color:var(--dsw-alias-label-tertiary,#9aa1ad); font-weight:500; }
+.skw-draft-s { margin-top:3px; font-size:11.5px; line-height:1.5; color:var(--dsw-alias-label-secondary,#4b5563); }
+.skw-draft-m { margin-top:4px; font-size:10.5px; color:var(--dsw-alias-label-tertiary,#9aa1ad); }
       .skw-sect:first-child { margin-top:0; }
       .skw-sect-x { margin-left:auto; font-weight:500; }
       .skw-row { padding:5px 8px; border-radius:7px; cursor:pointer; }
@@ -1274,6 +1280,23 @@ window.__ModuleLoader__.load({
         api('delete', { id: node.id }).then(() => dropNode(node.id)).catch(() => {});
       }, [dropNode]);
 
+      const [consolidating, setConsolidating] = useState(false);
+      const runConsolidate = useCallback(() => {
+        if (!sessionId || consolidating) return;
+        setConsolidating(true);
+        api('workspace.consolidate', { sessionId })
+          .then(result => {
+            const draft = result && result.draft;
+            const n = draft && Array.isArray(draft.entries) ? draft.entries.length : 0;
+            wsPatch({ note: '收纳出 ' + n + ' 条草案（贴士 ' + ((result && result.tips) || 0) + ' 条）' });
+            loadWorkspace(sessionId);
+            if (noteTimer.current) clearTimeout(noteTimer.current);
+            noteTimer.current = setTimeout(() => wsPatch({ note: '' }), 8000);
+          })
+          .catch(error => wsPatch({ error: error.message }))
+          .finally(() => setConsolidating(false));
+      }, [sessionId, consolidating]);
+
       const refreshFocus = useCallback(() => {
         if (!sessionId) return;
         setRefreshing(true);
@@ -1457,6 +1480,21 @@ window.__ModuleLoader__.load({
       );
 
       const list = () => h('div', { className: 'skw-list' },
+        (() => {
+          const draft = data && data.consolidation ? data.consolidation : null;
+          if (!draft || !Array.isArray(draft.entries) || !draft.entries.length) return null;
+          return h('div', { className: 'skw-draft' },
+            h('div', { className: 'skw-sect' },
+              h('span', null, '待确认的看板草案'),
+              h('span', { className: 'skw-sect-x' }, draft.entries.length + ' 条 · 还没入看板库')
+            ),
+            draft.entries.map((entry, index) => h('div', { key: 'cd' + index, className: 'skw-draft-row' },
+              h('div', { className: 'skw-draft-t' }, h('span', { className: 'skw-draft-n' }, String(index + 1) + '.'), entry.title),
+              entry.summary ? h('div', { className: 'skw-draft-s' }, entry.summary) : null,
+              h('div', { className: 'skw-draft-m' }, '状态：' + (entry.status || 'todo'))
+            ))
+          );
+        })(),
         h('div', { className: 'skw-sect' }, h('span', null, '本轮改动'), h('span', { className: 'skw-sect-x' }, changes.length ? changes.length + ' 条' : '无')),
         changes.length === 0
           ? h('div', { className: 'skw-empty' }, '本轮没改看板。')
@@ -1566,6 +1604,12 @@ window.__ModuleLoader__.load({
               title: refreshing ? '模型整理中（先逐条梳理，再写卡）…' : '刷新中心卡：按时间从最早的条目逐条梳理，再写一张中心卡',
               onClick: () => refreshFocus()
             }, refreshing ? '…' : '⟳'),
+            h('button', {
+              className: 'skw-icon',
+              disabled: consolidating,
+              title: consolidating ? '正在把贴士梳理成看板草案…' : '收纳：把本工作区全部贴士压缩梳理成看板草案（还不入看板库）',
+              onClick: () => runConsolidate()
+            }, consolidating ? '…' : '⎘'),
             h('span', { className: 'skw-grow' }),
             store.note ? h('span', { className: 'skw-hint', style: { color: 'var(--dsw-alias-state-warn-primary,#b45309)' } }, store.note) : null,
             changes.length ? h('span', { className: 'skw-hint' }, '本轮改了 ' + changes.length) : null,
