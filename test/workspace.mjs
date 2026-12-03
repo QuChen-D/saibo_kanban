@@ -112,6 +112,19 @@ await ok('收了贴士之后，圈上就是贴士，按分值切', () => {
   assert.equal(out.tipStats.total, 2);
 });
 
+await ok('老贴士（没有归属字段）按来源会话认回来，升级后不会全空', () => {
+  const dirL = fs.mkdtempSync(path.join(os.tmpdir(), 'saibo-kanban-legacy-'));
+  const store5 = new Store({ dataDir: dirL, kinds }).load();
+  const ws = workspaceView(ctx, store5, turnState, { sessionId: 's1' }, {});
+  // 模拟 0.9.12 之前写的数据：没有 workspaceId
+  appendTip(dirL, { text: '老贴士：升级前的数据', source: { sessionId: 's1', turnStartedAt: 't1' } });
+  appendTip(dirL, { text: '别人的老贴士', source: { sessionId: 's9', turnStartedAt: 't1' } });
+  const out = workspaceView(ctx, store5, turnState, { sessionId: 's1' }, {});
+  assert.equal(out.tipStats.total, 1, '同会话的老贴士要认回来，实际 ' + out.tipStats.total);
+  assert.ok(out.tips[0].body.includes('升级前'));
+  assert.ok(ws.focus && ws.focus.id, '第一次看就要有草稿');
+});
+
 await ok('别的草稿的贴士不会混进来', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'saibo-kanban-own-'));
   const store3 = new Store({ dataDir: dir, kinds }).load();
@@ -121,6 +134,25 @@ await ok('别的草稿的贴士不会混进来', () => {
   const out = workspaceView(ctx, store3, turnState, { sessionId: 's1' }, {});
   assert.equal(out.tipStats.total, 1, '只能看到自己草稿的贴士，实际 ' + out.tipStats.total);
   assert.ok(out.tips.every(tip => tip.body === '属于 s1 的贴士'));
+});
+
+await ok('进度条：按 token 算占用，贴士全部上圈不按阈值切', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'saibo-kanban-bar-'));
+  const store4 = new Store({ dataDir: dir, kinds }).load();
+  const ws = workspaceView(ctx, store4, turnState, { sessionId: 's1' }, {});
+  for (let i = 0; i < 5; i += 1) {
+    appendTip(dir, {
+      text: '第 ' + i + ' 条贴士：看板是任务管理，贴士是记忆碎片',
+      workspaceId: ws.focus.id,
+      source: { sessionId: 's1', turnStartedAt: 't' + i }
+    });
+  }
+  const out = workspaceView(ctx, store4, turnState, { sessionId: 's1' }, {});
+  assert.equal(out.tipStats.total, 5);
+  assert.equal(out.tips.length, 5, '全部上圈，不再按阈值筛');
+  assert.equal(out.tipStats.budget, 6000, '收纳容量 6000 token');
+  assert.ok(out.tipStats.tokens > 0, '要算出 token 占用');
+  assert.ok(out.tipStats.ratio > 0 && out.tipStats.ratio < 1, '占比在 0..1 之间，实际 ' + out.tipStats.ratio);
 });
 
 await ok('节点按权重降序，权重落在 0..1', () => {

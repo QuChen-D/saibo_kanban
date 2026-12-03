@@ -894,7 +894,12 @@ window.__ModuleLoader__.load({
       .skw-canvas { position:relative; height:420px; }
 .skw-canvas-wrap { display:flex; flex-direction:column; gap:6px; }
 .skw-zoom { display:flex; align-items:center; gap:10px; font-size:11.5px; color:var(--dsw-alias-label-secondary,#6b7280); padding:0 4px; }
-.skw-zoom input[type=range] { flex:1; accent-color:var(--dsw-alias-brand-primary,#2563eb); }
+.skw-zoom.warn { color:var(--dsw-alias-warning-primary,#b45309); }
+.skw-zoom.full { color:var(--dsw-alias-danger-primary,#b91c1c); font-weight:600; }
+.skw-bar { flex:1; height:6px; border-radius:999px; background:var(--dsw-alias-bg-layer-2,#eef0f4); overflow:hidden; }
+.skw-bar-fill { height:100%; border-radius:999px; background:var(--dsw-alias-brand-primary,#2563eb); transition:width .2s ease; }
+.skw-zoom.warn .skw-bar-fill { background:var(--dsw-alias-warning-primary,#f59e0b); }
+.skw-zoom.full .skw-bar-fill { background:var(--dsw-alias-danger-primary,#dc2626); }
       .skw-canvas svg { position:absolute; inset:0; width:100%; height:100%; overflow:visible; }
 
       .skw-self { position:absolute; display:flex; flex-direction:column; justify-content:center; gap:2px; padding:0 11px; background:linear-gradient(180deg,#fff,#f7f9ff); border:1px solid var(--dsw-alias-brand-primary,#2563eb); border-radius:12px; box-shadow:0 8px 24px rgba(37,99,235,.18); }
@@ -1163,12 +1168,10 @@ window.__ModuleLoader__.load({
       const canvasRef = useRef(null);
 
       const data = store.data;
-      // 圈：最近一轮的贴士永远在圈内，其余按分值过阈值。滑块就是圈的大小。
+      // 圈：贴士全部上圈（总量由进度条压住），分值只决定谁靠里。
       const allTips = (data && Array.isArray(data.allTips)) ? data.allTips : [];
-      const [tipZoom, setTipZoom] = useState(0.35);
-      const nodes = allTips.length
-        ? allTips.filter(node => node.recent || (node.score || 0) >= tipZoom)
-        : ((data && Array.isArray(data.nodes)) ? data.nodes : []);
+      const nodes = allTips.length ? allTips : ((data && Array.isArray(data.nodes)) ? data.nodes : []);
+      const tipStats = (data && data.tipStats) ? data.tipStats : { total: nodes.length, tokens: 0, budget: 6000, ratio: 0 };
       const changes = (data && Array.isArray(data.changes)) ? data.changes : [];
 
       useEffect(() => {
@@ -1352,14 +1355,14 @@ window.__ModuleLoader__.load({
         const cx = size.w / 2;
         const cy = size.h / 2;
 
+        const pct = Math.min(100, Math.round((tipStats.ratio || 0) * 100));
+        const full = tipStats.tokens >= (tipStats.budget || 6000);
+        const warn = pct >= 80;
         return h('div', { className: 'skw-canvas-wrap' },
-          h('div', { className: 'skw-zoom' },
-            h('span', null, '圈 ' + nodes.length + '/' + allTips.length),
-            h('input', {
-              type: 'range', min: '0', max: '0.9', step: '0.05', value: String(tipZoom),
-              onChange: event => setTipZoom(Number(event.target.value))
-            }),
-            h('span', null, '分值 ≥ ' + tipZoom.toFixed(2))
+          h('div', { className: 'skw-zoom' + (full ? ' full' : warn ? ' warn' : '') },
+            h('span', null, '收纳进度 ' + tipStats.tokens + '/' + tipStats.budget + ' token · ' + tipStats.total + ' 条'),
+            h('div', { className: 'skw-bar' }, h('div', { className: 'skw-bar-fill', style: { width: pct + '%' } })),
+            h('span', null, full ? '满了，该收纳了' : warn ? pct + '%' : pct + '%')
           ),
           h('div', { className: 'skw-canvas', ref: canvasRef },
           h('svg', null, center ? items.map(it => h('line', {

@@ -28,7 +28,7 @@ import {
   SEED_PROMPT, SLICE_USERS, STEP_PROMPT, foldAnchor, isUnchangedText, sliceByUsers
 } from './lib/anchor.js';
 import {
-  DEFAULT_THRESHOLD, TIP_PROMPT, appendDismiss, appendTip, buildCircle, parseTips, readDismiss, readTips, tipsOfWorkspace
+  TIP_BUDGET, TIP_PROMPT, appendDismiss, appendTip, parseTips, readDismiss, readTips, scoreTips, tipsOfWorkspace
 } from './lib/tips.js';
 
 export const inject = ['tools', 'webServer'];
@@ -411,7 +411,7 @@ function recallTurn(ctx, store, args, settings) {
  * 它们挂在 user 角色消息里，但不该拿来当话题。
  */
 const RUNTIME_TAIL = /(?:<system-reminder>|##\s*Runtime context|Current working directory:|Current DSH file policy:|Time sampled while preparing turn)[\s\S]*$/i;
-const RUNTIME_HEAD = /^(?:<system-reminder>|##\s*Runtime context|Current working directory:|Current DSH file policy:|Time sampled while preparing turn)/i;
+const RUNTIME_HEAD = /^(?:<system-reminder>|##\s*Runtime context|Current working directory:|Current DSH file policy:|Time sampled while preparing turn|This is an automatically generated checkpoint)/i;
 
 function cleanUserText(text) {
   const out = String(text || '').replace(RUNTIME_TAIL, '');
@@ -524,7 +524,7 @@ export function workspaceView(ctx, store, turnState, args, settings) {
   // 圈：以中心卡 + 最近一轮贴士为查询包，给所有贴士打分。
   // 最近一轮的贴士不管分值都在圈内；其余按分值过阈值。圈内不设数量上限。
   // 只取这个草稿自己的贴士：贴士归属草稿，草稿归属对话，别的对话的东西不混进来。
-  const allTips = workspace ? tipsOfWorkspace(readTips(store.dataDir), workspace.id) : [];
+  const allTips = workspace ? tipsOfWorkspace(readTips(store.dataDir), workspace.id, workspace.sessions) : [];
   // 「最近一轮」只能算这个会话的——贴士是全局池子，别的对话的最后一轮不能顶掉这里的。
   let lastTurnAt = '';
   for (const tip of allTips) {
@@ -541,8 +541,13 @@ export function workspaceView(ctx, store, turnState, args, settings) {
     if (entry.workspaceId && workspace && entry.workspaceId !== workspace.id) continue;
     dismissedBy.set(entry.tipId, (dismissedBy.get(entry.tipId) || 0) + 1);
   }
-  const thresholdValue = Number.isFinite(settings.workspaceTipThreshold) ? settings.workspaceTipThreshold : DEFAULT_THRESHOLD;
-  const circle = buildCircle(allTips, query, { recentIds, threshold: thresholdValue });
+  // 不按阈值切了：总量由进度条压住，所以贴士全部上圈。
+  // 分值只用来排布（越相关越靠里），不再决定谁上圈。
+  const scored = scoreTips(allTips, query, { recentIds, threshold: 0 });
+  const ordered = scored.items.slice().sort((a, b) => (b.recent - a.recent) || (b.score - a.score));
+  const tipBudget = Number.isFinite(settings.workspaceTipBudget) ? settings.workspaceTipBudget : TIP_BUDGET;
+  const tipTokens = allTips.reduce((sum, tip) => sum + estimateTokens(tip.text), 0);
+  const circle = { items: ordered, total: ordered.length };
   const circleNode = (tip, index) => ({
     id: tip.id,
     title: String(tip.text || '').slice(0, 60),
@@ -571,7 +576,7 @@ export function workspaceView(ctx, store, turnState, args, settings) {
     sessionId,
     messageId,
     terms: terms6,
-    hitRows: circle.inCircle.length,
+    hitRows: ordered.length,
     candidateRows: circle.total,
     injectText: '',
     injectTokens: 0,
@@ -583,14 +588,14 @@ export function workspaceView(ctx, store, turnState, args, settings) {
     sessionId,
     topic,
     focus,
-    nodes: circle.inCircle.map(circleNode),
-    tips: circle.inCircle.map(circleNode),
-    allTips: [...circle.inCircle, ...circle.outer].map(circleNode),
+    nodes: ordered.map(circleNode),
+    tips: ordered.map(circleNode),
+    allTips: ordered.map(circleNode),
     tipStats: {
-      total: circle.total,
-      inCircle: circle.inCircle.length,
-      outer: circle.outer.length,
-      threshold: circle.threshold,
+      total: ordered.length,
+      tokens: tipTokens,
+      budget: tipBudget,
+      ratio: tipBudget > 0 ? Number((tipTokens / tipBudget).toFixed(3)) : 0,
       lastTurn: lastTurnAt
     },
     changes,
