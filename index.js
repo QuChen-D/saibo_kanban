@@ -1475,9 +1475,14 @@ function pendingPair(store, session, event) {
   let stream = [];
   try { stream = session && session.id ? fullStreamFromSessionFile(store, session.id) : []; } catch { stream = []; }
   if (!stream.length) stream = memoryStream(session);
-  const last = stream[stream.length - 1];
-  if (fromEvent && (!last || last.role !== 'user' || last.text !== fromEvent)) {
-    stream = stream.concat([{ role: 'user', text: fromEvent }]);
+  if (fromEvent) {
+    // 盘上已经有这句用户话：截到它为止。后面出现的助手消息都是本轮正在产生的，
+    // 不属于「上一轮」，混进来就会把这一轮自己的旁白当成上一轮的素材。
+    let cut = -1;
+    for (let i = stream.length - 1; i >= 0; i -= 1) {
+      if (stream[i].role === 'user' && stream[i].text === fromEvent) { cut = i; break; }
+    }
+    stream = cut >= 0 ? stream.slice(0, cut + 1) : stream.concat([{ role: 'user', text: fromEvent }]);
   }
   const users = [];
   const assistants = [];
