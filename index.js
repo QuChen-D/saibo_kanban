@@ -81,14 +81,16 @@ export function apply(ctx, config) {
     try {
       trackTurn(store, turnState, session, event);
       if (event && event.type === 'user/message' && session) {
-        const pair = pendingPair(session);
-        if (!pair.user) return;
         const id = session.id;
-        const print = workspaceFingerprint(ctx, id, store);
-        const workspace = ensureWorkspace(store, id, print, 'tips');
         const state = turnState.get(id);
-        const job = harvestTips(ctx, store, settings, id, workspace.id, pair, state && state.startTime)
-          .finally(() => { if (harvestInFlight.get(id) === job) harvestInFlight.delete(id); });
+        const startedAt = state && state.startTime;
+        const job = (async () => {
+          const pair = pendingPair(store, session, event);
+          if (!pair.user) return;
+          const print = workspaceFingerprint(ctx, id, store);
+          const workspace = ensureWorkspace(store, id, print, 'tips');
+          await harvestTips(ctx, store, settings, id, workspace.id, pair, startedAt);
+        })().finally(() => { if (harvestInFlight.get(id) === job) harvestInFlight.delete(id); });
         harvestInFlight.set(id, job);
       }
     } catch (error) {
@@ -1401,34 +1403,97 @@ const harvestInFlight = new Map();
  * 只取最后一条会丢掉大部分内容。用户侧要连起来：用户可能连着说几句 AI 才回。
  * 新会话第一条没有 N-1，AI 侧就是空。
  */
-function pendingPair(session) {
-  try {
-    const messages = session && typeof session.deriveMessages === 'function' ? session.deriveMessages() : [];
-    const users = [];
-    const assistants = [];
-    let phase = 0; // 0 收用户，1 收 AI；碰到更早的用户消息就停
-    for (let i = messages.length - 1; i >= 0; i -= 1) {
-      const message = messages[i];
-      if (!message) continue;
-      const raw = messageText(message);
-      if (!raw) continue;
-      if (message.role === 'user') {
-        if (isRuntimeOnly(raw)) continue;
-        if (phase === 1) break;
-        const clean = String(cleanUserText(raw)).trim();
-        if (clean) users.unshift(clean);
-        continue;
-      }
-      if (message.role !== 'assistant') continue;
-      const clean = String(cleanUserText(raw)).trim();
+/** 会话事件里这一句用户话的正文。 */
+function eventUserText(event) {
+  const data = event && event.data ? event.data : null;
+  if (!data) return '';
+  const content = data.content || (data.message && data.message.content);
+  const body = textOfContent(content).trim();
+  if (!body || isRuntimeOnly(body)) return '';
+  return String(cleanUserText(body)).trim();
+}
+
+/** 会话全文流：用户原话 + 助手正文，都是全文；跳过 runtime 和 checkpoint。 */
+function fullStreamFromSessionFile(store, sessionId) {
+  const file = findSessionFile(store, sessionId);
+  if (!file) return [];
+  const text = decompressSession(file);
+  if (!text) return [];
+  const out = [];
+  for (const line of text.split(LF)) {
+    if (!line) continue;
+    let rec;
+    try { rec = JSON.parse(line); } catch { continue; }
+    if (rec.type !== 'user/message' && rec.type !== 'assistant/message') continue;
+    const content = (rec.data && rec.data.message && rec.data.message.content) || (rec.data && rec.data.content);
+    const body = textOfContent(content).trim();
+    if (!body) continue;
+    if (body.startsWith('This is an automatically generated checkpoint')) continue;
+    if (rec.type === 'user/message') {
+      if (isRuntimeOnly(body)) continue;
+      const clean = String(cleanUserText(body)).trim();
       if (!clean) continue;
-      phase = 1;
-      assistants.unshift(clean);
+      out.push({ role: 'user', text: clean });
+      continue;
     }
-    return { assistant: assistants.join(LF), user: users.join(LF + LF) };
-  } catch {
-    return { assistant: '', user: '' };
+    out.push({ role: 'assistant', text: body });
   }
+  return out;
+}
+
+/** 内存里那份消息，口径跟盘上一致，兜底用。 */
+function memoryStream(session) {
+  let messages = [];
+  try {
+    messages = session && typeof session.deriveMessages === 'function' ? session.deriveMessages() : [];
+  } catch { return []; }
+  const out = [];
+  for (const message of messages) {
+    if (!message) continue;
+    const raw = messageText(message);
+    if (!raw) continue;
+    if (message.role === 'user') {
+      if (isRuntimeOnly(raw)) continue;
+      const clean = String(cleanUserText(raw)).trim();
+      if (clean) out.push({ role: 'user', text: clean });
+      continue;
+    }
+    if (message.role === 'assistant') out.push({ role: 'assistant', text: raw });
+  }
+  return out;
+}
+
+/**
+ * 配「上一段助手正文 + 这一句用户话」。
+ *
+ * 助手侧优先读盘：内存那份是压缩后的窗口，长对话里助手原文早变成摘要了，
+ * 拿摘要做贴士，贴士就只剩结论没有细节。盘上永远是真原文。
+ * 用户这一句从事件里取，保证即时——事件到达时盘上可能还没写进去。
+ */
+function pendingPair(store, session, event) {
+  const fromEvent = eventUserText(event);
+  let stream = [];
+  try { stream = session && session.id ? fullStreamFromSessionFile(store, session.id) : []; } catch { stream = []; }
+  if (!stream.length) stream = memoryStream(session);
+  const last = stream[stream.length - 1];
+  if (fromEvent && (!last || last.role !== 'user' || last.text !== fromEvent)) {
+    stream = stream.concat([{ role: 'user', text: fromEvent }]);
+  }
+  const users = [];
+  const assistants = [];
+  let phase = 0; // 0 收用户，1 收助手；碰到更早的用户消息就停
+  for (let i = stream.length - 1; i >= 0; i -= 1) {
+    const item = stream[i];
+    if (!item || !item.text) continue;
+    if (item.role === 'user') {
+      if (phase === 1) break;
+      users.unshift(item.text);
+      continue;
+    }
+    phase = 1;
+    assistants.unshift(item.text);
+  }
+  return { assistant: assistants.join(LF + LF), user: users.join(LF + LF) };
 }
 
 /**
@@ -1468,7 +1533,7 @@ async function harvestTips(ctx, store, settings, sessionId, workspaceId, pair, s
     const base = settings.workspaceSummaryBaseUrl || 'https://api.deepseek.com';
     const model = settings.workspaceSummaryModelName || 'deepseek-chat';
     const out = await callModel({
-      base, model, key, timeoutMs: 120000, maxTokens: 4000,
+      base, model, key, timeoutMs: 300000, maxTokens: 8000,
       messages: [
         { role: 'system', content: TIP_PROMPT },
         { role: 'user', content: ['助手上一轮说：', assistant || '（这是第一轮，还没有助手的回复）', '', '用户这一轮回复：', user].join(LF) }
