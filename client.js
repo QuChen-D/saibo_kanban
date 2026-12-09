@@ -1510,10 +1510,12 @@ window.__ModuleLoader__.load({
           const events = data && Array.isArray(data.events) ? data.events : [];
           if (!events.length) return null;
           const turnTotal = events.reduce((n, event) => n + ((event.turns || []).length), 0);
+          const epoch = Number(data && data.epoch) || 1;
           return h('div', { className: 'skw-draft' },
             h('div', { className: 'skw-sect' },
               h('span', null, '事件'),
-              h('span', { className: 'skw-sect-x' }, events.length + ' 件 · ' + turnTotal + ' 个拐点')
+              h('span', { className: 'skw-sect-x' },
+                events.length + ' 件 · ' + turnTotal + ' 个拐点' + (epoch > 1 ? ' · 第 ' + epoch + ' 代' : ''))
             ),
             events.map(event => {
               const open = openEvent === event.id;

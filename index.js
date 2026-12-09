@@ -612,7 +612,10 @@ export function workspaceView(ctx, store, turnState, args, settings) {
       lastTurn: lastTurnAt
     },
     consolidation: latestDraft(store.dataDir, workspace.id),
-    events: readEvents(store.dataDir, workspace.id).map(event => ({
+    epoch: Number.isFinite(Number(workspace.epoch)) ? Number(workspace.epoch) : 1,
+    events: readEvents(store.dataDir, workspace.id, {
+      epoch: Number.isFinite(Number(workspace.epoch)) ? Number(workspace.epoch) : 1
+    }).map(event => ({
       id: event.id,
       title: event.title,
       summary: event.summary,
@@ -1114,7 +1117,7 @@ function cardFromSummary(summary) {
  *
  * 收完才销毁这一包的贴士——收纳失败时一个都不删。
  */
-export async function consolidateWorkspace(ctx, store, args, settings) {
+async function consolidateInner(ctx, store, args, settings) {
   const sessionId = typeof args.sessionId === 'string' ? args.sessionId : '';
   if (!sessionId) throw new BoardError('NO_SESSION', '缺少会话 id');
 
@@ -1140,7 +1143,9 @@ export async function consolidateWorkspace(ctx, store, args, settings) {
   const model = settings.workspaceSummaryModelName || 'deepseek-chat';
 
   const packs = planPacks(tips, PACK_BUDGET, text => estimateTokens(text));
-  let events = readEvents(store.dataDir, workspace.id);
+  // 断代之后，前文从断代处起算：只读当前这一代的事件，旧朝的不串过来
+  const epoch = Number.isFinite(Number(workspace.epoch)) ? Number(workspace.epoch) : 1;
+  let events = readEvents(store.dataDir, workspace.id, { epoch });
   const done = [];
   const removed = [];
 
@@ -1200,6 +1205,7 @@ export async function consolidateWorkspace(ctx, store, args, settings) {
       });
       const record = appendEvent(store.dataDir, {
         workspaceId: workspace.id,
+        epoch,
         id: merged.id,
         order: merged.order,
         title: merged.title,
@@ -1268,7 +1274,14 @@ export async function consolidateWorkspace(ctx, store, args, settings) {
   };
 }
 
-export async function summarizeWorkspace(ctx, store, turnState, args, settings) {
+/** 收纳：排进这个会话的队，跟定纲串起来，不并发。 */
+export async function consolidateWorkspace(ctx, store, args, settings) {
+  const sessionId = typeof args.sessionId === 'string' ? args.sessionId : '';
+  if (!sessionId) throw new BoardError('NO_SESSION', '缺少会话 id');
+  return enqueue(sessionId, () => consolidateInner(ctx, store, args, settings));
+}
+
+async function summarizeInner(ctx, store, turnState, args, settings) {
   const sessionId = typeof args.sessionId === 'string' ? args.sessionId : '';
   if (!sessionId) throw new BoardError('NO_SESSION', '缺少会话 id');
 
@@ -1387,12 +1400,22 @@ export async function summarizeWorkspace(ctx, store, turnState, args, settings) 
     ? workspace.docId
     : 'd-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   const body = renderCardDoc(state.what, state.content, now);
+  // 改朝换代：标题变了才算换了目标。只改内容算修史，不算换朝。
+  // 换朝之后前文从断代处起算，旧朝事件不并进新朝。
+  const prevEpoch = workspace && Number.isFinite(Number(workspace.epoch)) ? Number(workspace.epoch) : 1;
+  const titleChanged = Boolean(
+    workspace && String(workspace.what || '').trim()
+    && String(state.what || '').trim()
+    && String(workspace.what).trim() !== String(state.what).trim()
+  );
+  const epoch = titleChanged ? prevEpoch + 1 : prevEpoch;
   const record = {
     ...(workspace || {}),
     id: workspace ? workspace.id : newWorkspaceId(),
     sessions: workspace ? workspace.sessions : [sessionId],
     fingerprint: workspace && workspace.fingerprint ? workspace.fingerprint : print.hash,
     fingerprintHint: workspace && workspace.fingerprintHint ? workspace.fingerprintHint : print.hint,
+    epoch,
     what: state.what,
     content: state.content,
     title: state.what.slice(0, 60),
@@ -1415,10 +1438,8 @@ export async function summarizeWorkspace(ctx, store, turnState, args, settings) 
   // 正常对话里收纳是攒满一包自己跑；刷新是把「一次一包」连着跑几遍，走的还是同一个函数。
   let consolidated = null;
   try {
-    // 自动收纳可能正跑着，等它落地再接着收，别两个同时来
-    const running = consolidateInFlight.get(sessionId);
-    if (running) await running.catch(() => {});
-    consolidated = await consolidateWorkspace(ctx, store, { sessionId }, settings);
+    // 定纲已经跑完，这里接着收目：新朝的事件就此起算
+    consolidated = await consolidateInner(ctx, store, { sessionId }, settings);
   } catch (error) {
     // 没贴士可收是正常情况，不当失败
     consolidated = error && error.code === 'NO_TIPS' ? null : { error: error && error.message };
@@ -1427,8 +1448,15 @@ export async function summarizeWorkspace(ctx, store, turnState, args, settings) 
   return {
     ok: true, id: record.id, what: state.what, content: state.content, via, card: cardVia, reason,
     slices: slicesDone, changed: changedSlices, cursorSeq: lastSeq, reused,
-    consolidated
+    epoch, epochChanged: Boolean(titleChanged), consolidated
   };
+}
+
+/** 刷新：排进这个会话的队，先定纲再收目；两队任务跑完才回前端。 */
+export async function summarizeWorkspace(ctx, store, turnState, args, settings) {
+  const sessionId = typeof args.sessionId === 'string' ? args.sessionId : '';
+  if (!sessionId) throw new BoardError('NO_SESSION', '缺少会话 id');
+  return enqueue(sessionId, () => summarizeInner(ctx, store, turnState, args, settings));
 }
 
 /** 人手改草稿：标题 + 摘要，两个地方（草稿箱、中心卡）都走这里。 */
@@ -1507,12 +1535,27 @@ export function closeWorkspace(ctx, store, turnState, args, settings) {
 const harvestInFlight = new Map();
 
 /**
- * 正在收纳的那次，按会话记着。
+ * 同一个会话的「定纲」和「收目」排成一条队，一件一件来。
  *
- * 收纳是自动的：贴士攒满一包就压一次，不用人点。一次收纳要跑几个来回，
- * 所以得拦一道——同一篇不许两个收纳同时跑，否则两个都会以为自己是头一个。
+ * 为什么必须排队而不是各跑各的：收纳要拿中心卡当纲，而中心卡可能改朝换代。
+ * 两边并行的话，收纳跑到一半纲换了，那批事件就落在旧朝下面——正是要防的不同频。
+ *
+ * 为什么不是「一次做完」：定纲和收目是两件事，各自要跑好几个来回，
+ * 合在一起失败时说不清是谁坏，也没法只重跑一件。
  */
-const consolidateInFlight = new Map();
+const pipeline = new Map();
+
+function enqueue(sessionId, task) {
+  const key = String(sessionId || '');
+  if (!key) return Promise.resolve(null);
+  const prev = pipeline.get(key) || Promise.resolve();
+  // run 把真实结果（含失败）交给调用方；tail 永远不 reject，队列不能因为一件失败就断
+  const run = prev.then(() => task());
+  const tail = run.catch(() => null);
+  pipeline.set(key, tail);
+  tail.finally(() => { if (pipeline.get(key) === tail) pipeline.delete(key); });
+  return run;
+}
 
 /**
  * 攒够一包就自动收纳这一包。
@@ -1520,11 +1563,10 @@ const consolidateInFlight = new Map();
  * 「攒够」按没被收走的贴士总量算：到 5000 就是一包。正常对话里，聊着聊着自然就满了；
  * 手动刷新走的是同一条路，只是它会把积压的全部收完。
  *
- * 不阻塞对话：收纳要跑几分钟，出结果了前端下次拉工作区就能看见。
+ * 不阻塞对话：收纳要跑几个来回，出结果了前端下次拉工作区就能看见。
  */
 function autoConsolidate(ctx, store, settings, sessionId) {
   if (!sessionId) return null;
-  if (consolidateInFlight.has(sessionId)) return consolidateInFlight.get(sessionId);
   if (!settings || settings.workspaceSummaryModel === false) return null;
   const workspace = workspaceForSession(store.dataDir, sessionId);
   if (!workspace) return null;
@@ -1532,11 +1574,8 @@ function autoConsolidate(ctx, store, settings, sessionId) {
   if (!tips.length) return null;
   const total = tips.reduce((sum, tip) => sum + estimateTokens(tip.text), 0);
   if (total < PACK_BUDGET) return null;
-  const job = consolidateWorkspace(ctx, store, { sessionId }, settings)
-    .catch(() => null)
-    .finally(() => { if (consolidateInFlight.get(sessionId) === job) consolidateInFlight.delete(sessionId); });
-  consolidateInFlight.set(sessionId, job);
-  return job;
+  // 自动跑的这次没人等结果，失败自己咽下去，不往外抛
+  return enqueue(sessionId, () => consolidateInner(ctx, store, { sessionId }, settings)).catch(() => null);
 }
 
 /**

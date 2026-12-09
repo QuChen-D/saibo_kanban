@@ -200,6 +200,24 @@ await ok('事件：接拐点，旧的按原样留着', () => {
   assert.equal(merged.order, 1, '身份不变');
 });
 
+await ok('断代：换朝之后只读当前这一代，旧朝不串过来', () => {
+  const dir = tmp('epoch');
+  appendEvent(dir, { workspaceId: 'w1', epoch: 1, id: 'e1', order: 1, title: '旧朝第一件', summary: '旧', turns: [], rev: 1 });
+  appendEvent(dir, { workspaceId: 'w1', epoch: 2, id: 'e1', order: 1, title: '新朝第一件', summary: '新', turns: [], rev: 1 });
+  appendEvent(dir, { workspaceId: 'w1', epoch: 2, id: 'e2', order: 2, title: '新朝第二件', summary: '新二', turns: [], rev: 1 });
+
+  const current = readEvents(dir, 'w1', { epoch: 2 });
+  assert.equal(current.length, 2, '只读新朝');
+  assert.deepEqual(current.map(e => e.title), ['新朝第一件', '新朝第二件']);
+
+  const old = readEvents(dir, 'w1', { epoch: 1 });
+  assert.equal(old.length, 1);
+  assert.equal(old[0].title, '旧朝第一件');
+
+  const all = readEvents(dir, 'w1');
+  assert.equal(all.length, 3, '两代同名 id 不能被当成同一条');
+});
+
 await ok('时间戳：ISO 转 MM-DD HH:MM，坏的给空', () => {
   assert.match(timeStamp('2026-12-05T10:00:00.000Z'), /^\d\d-\d\d \d\d:\d\d$/);
   assert.equal(timeStamp(''), '');
