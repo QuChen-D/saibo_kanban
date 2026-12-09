@@ -1281,6 +1281,7 @@ window.__ModuleLoader__.load({
       }, [dropNode]);
 
       const [consolidating, setConsolidating] = useState(false);
+      const [openEvent, setOpenEvent] = useState(null);
       const runConsolidate = useCallback(() => {
         if (!sessionId || consolidating) return;
         setConsolidating(true);
@@ -1288,7 +1289,12 @@ window.__ModuleLoader__.load({
           .then(result => {
             const draft = result && result.draft;
             const n = draft && Array.isArray(draft.entries) ? draft.entries.length : 0;
-            wsPatch({ note: '收纳出 ' + n + ' 条草案（贴士 ' + ((result && result.tips) || 0) + ' 条）' });
+            const packs = result && Array.isArray(result.packs) ? result.packs.length : 0;
+            wsPatch({
+              note: '收纳 ' + packs + ' 包 → ' + ((result && result.events) || 0) + ' 件事 / '
+                + ((result && result.turns) || 0) + ' 个拐点 / ' + n + ' 条草案；销毁贴士 '
+                + ((result && result.removed) || 0) + ' 条'
+            });
             loadWorkspace(sessionId);
             if (noteTimer.current) clearTimeout(noteTimer.current);
             noteTimer.current = setTimeout(() => wsPatch({ note: '' }), 8000);
@@ -1493,6 +1499,38 @@ window.__ModuleLoader__.load({
               entry.summary ? h('div', { className: 'skw-draft-s' }, entry.summary) : null,
               h('div', { className: 'skw-draft-m' }, '状态：' + (entry.status || 'todo'))
             ))
+          );
+        })(),
+        (() => {
+          const events = data && Array.isArray(data.events) ? data.events : [];
+          if (!events.length) return null;
+          const turnTotal = events.reduce((n, event) => n + ((event.turns || []).length), 0);
+          return h('div', { className: 'skw-draft' },
+            h('div', { className: 'skw-sect' },
+              h('span', null, '事件'),
+              h('span', { className: 'skw-sect-x' }, events.length + ' 件 · ' + turnTotal + ' 个拐点')
+            ),
+            events.map(event => {
+              const open = openEvent === event.id;
+              const turns = event.turns || [];
+              return h('div', { key: 'ev' + event.id, className: 'skw-draft-row' },
+                h('div', {
+                  className: 'skw-draft-t',
+                  style: { cursor: 'pointer' },
+                  onClick: () => setOpenEvent(open ? null : event.id)
+                },
+                  h('span', { className: 'skw-draft-n' }, open ? '▾' : '▸'),
+                  event.title
+                ),
+                h('div', { className: 'skw-draft-m' }, turns.length + ' 个拐点'),
+                open && event.summary ? h('div', { className: 'skw-draft-s' }, event.summary) : null,
+                open ? turns.map((turn, index) => h('div', {
+                  key: 't' + index,
+                  className: 'skw-draft-s',
+                  style: { opacity: 0.85, marginTop: 4 }
+                }, (turn.when ? turn.when + ' · ' : '') + turn.text)) : null
+              );
+            })
           );
         })(),
         h('div', { className: 'skw-sect' }, h('span', null, '本轮改动'), h('span', { className: 'skw-sect-x' }, changes.length ? changes.length + ' 条' : '无')),

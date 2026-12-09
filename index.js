@@ -28,12 +28,14 @@ import {
   SEED_PROMPT, SLICE_USERS, STEP_PROMPT, foldAnchor, isUnchangedText, sliceByUsers
 } from './lib/anchor.js';
 import {
-  TIP_BUDGET, TIP_PROMPT, appendDismiss, appendTip, parseTips, readDismiss, readTips, scoreTips, tipsOfWorkspace
+  TIP_BUDGET, TIP_PROMPT, appendDismiss, appendTip, parseTips, readDismiss, readTips, removeTips, scoreTips, tipsOfWorkspace
 } from './lib/tips.js';
 import {
-  CONSOLIDATE_BUDGET, CONSOLIDATE_PROMPT, appendConsolidation, buildConsolidateMaterial,
-  latestDraft, parseConsolidation
+  ASSIGN_PROMPT, PACK_BUDGET, SUMMARY_PROMPT, appendConsolidation, buildAssignMaterial,
+  buildSummaryMaterial, eventsToDraftEntries, latestDraft, parseAssign, parseConsolidation, parseSummary,
+  planAssignments, planPacks, readConsolidations
 } from './lib/consolidate.js';
+import { appendEvent, mergeEvent, nextEventId, readEvents, timeStamp } from './lib/events.js';
 
 export const inject = ['tools', 'webServer'];
 
@@ -608,6 +610,13 @@ export function workspaceView(ctx, store, turnState, args, settings) {
       lastTurn: lastTurnAt
     },
     consolidation: latestDraft(store.dataDir, workspace.id),
+    events: readEvents(store.dataDir, workspace.id).map(event => ({
+      id: event.id,
+      title: event.title,
+      summary: event.summary,
+      turns: (event.turns || []).map(turn => ({ when: turn.when, text: turn.text })),
+      rev: event.rev
+    })),
     changes,
     terms: terms6,
     threshold,
@@ -1092,35 +1101,30 @@ function cardFromSummary(summary) {
  *
  * 只生成、只落草案；不入看板库、不删贴士——那是后半段的事。
  */
+/**
+ * 收纳：把攒下来的贴士压成事件，有拐点的再落成看板草案。
+ *
+ * 一次收纳 = 若干包，一包 5000 token。每一包走三步：
+ *   聚合（模型只归位） → 长编（脚本拼，不花模型） → 总结（模型找拐点、写摘要）
+ *
+ * 上一包的事件是下一包的前情。所以「刷新」不是另一套逻辑：把积压的几包依次喂进来，
+ * 就是同一个函数跑几遍。
+ *
+ * 收完才销毁这一包的贴士——收纳失败时一个都不删。
+ */
 export async function consolidateWorkspace(ctx, store, args, settings) {
   const sessionId = typeof args.sessionId === 'string' ? args.sessionId : '';
   if (!sessionId) throw new BoardError('NO_SESSION', '缺少会话 id');
 
+  // 这一轮刚收的贴士也要带上，否则点快一点就漏了最后这一轮
+  await settleHarvest(sessionId, 20000);
+
   const print = workspaceFingerprint(ctx, sessionId, store);
   const workspace = ensureWorkspace(store, sessionId, print, 'consolidate');
-  const tips = tipsOfWorkspace(readTips(store.dataDir), workspace.id, workspace.sessions);
+  const tips = tipsOfWorkspace(readTips(store.dataDir), workspace.id, workspace.sessions)
+    .slice()
+    .sort((a, b) => String(a.time || '').localeCompare(String(b.time || '')));
   if (!tips.length) throw new BoardError('NO_TIPS', '这个工作区还没有贴士，没什么可收纳的');
-
-  // 贴士到预算为止（闸门就是 6000，不在这里做配比）
-  const picked = [];
-  let usedTokens = 0;
-  for (const tip of tips) {
-    const cost = estimateTokens(tip.text);
-    if (usedTokens + cost > CONSOLIDATE_BUDGET) break;
-    usedTokens += cost;
-    picked.push(tip);
-  }
-
-  // 相关看板：拿中心卡 + 贴士当查询，只取第一段
-  const parts = [
-    { text: String(workspace.what || '') + ' ' + String(workspace.content || ''), weight: 1 },
-    ...picked.slice(0, 40).map(tip => ({ text: tip.text, weight: 0.6 }))
-  ];
-  let related = [];
-  try {
-    const ranked = searchIndex(recallIndexFor(store), store.items, parts, { limit: 4, threshold: 1 });
-    related = ranked.map(hit => hitView(hit, store)).filter(Boolean);
-  } catch { /* 检索坏了也要能收纳 */ }
 
   if (!settings || settings.workspaceSummaryModel === false) throw new BoardError('NO_MODEL', '没开模型，收纳需要模型');
   const credentials = ctx.get('credentials');
@@ -1132,44 +1136,130 @@ export async function consolidateWorkspace(ctx, store, args, settings) {
 
   const base = settings.workspaceSummaryBaseUrl || 'https://api.deepseek.com';
   const model = settings.workspaceSummaryModelName || 'deepseek-chat';
-  const material = buildConsolidateMaterial({
-    what: workspace.what || '',
-    content: workspace.content || '',
-    tips: picked,
-    related
-  });
 
-  const out = await callModel({
-    base, model, key, timeoutMs: 300000, maxTokens: 32000,
-    messages: [
-      { role: 'system', content: CONSOLIDATE_PROMPT },
-      { role: 'user', content: material }
-    ]
-  });
-  if (!out.text) throw new BoardError('EMPTY', '模型没给出收纳结果：' + (out.reason || 'unknown'));
+  const packs = planPacks(tips, PACK_BUDGET, text => estimateTokens(text));
+  let events = readEvents(store.dataDir, workspace.id);
+  const done = [];
+  const removed = [];
 
-  const entries = parseConsolidation(out.text);
-  if (!entries.length) throw new BoardError('SHAPE', '收纳结果解析不出来：' + String(out.text).slice(0, 160));
+  for (const pack of packs) {
+    // 1 聚合：这一包的每条贴士归到哪件事
+    const assignOut = await callModel({
+      base, model, key, timeoutMs: 300000, maxTokens: 32000,
+      messages: [
+        { role: 'system', content: ASSIGN_PROMPT },
+        { role: 'user', content: buildAssignMaterial(events, pack.tips) }
+      ]
+    });
+    if (!assignOut.text) throw new BoardError('EMPTY', '聚合没给出结果：' + (assignOut.reason || 'unknown'));
+    const assign = parseAssign(assignOut.text, pack.tips.length);
+    if (!assign.size) throw new BoardError('SHAPE', '聚合结果解析不出来：' + String(assignOut.text).slice(0, 160));
 
-  const draft = appendConsolidation(store.dataDir, {
-    workspaceId: workspace.id,
-    sessionId,
-    status: 'pending',
-    source: {
-      tips: picked.length,
-      tipTokens: usedTokens,
-      related: related.map(item => item.id),
-      model
-    },
-    entries
-  });
+    // 2 长编：按归属分组、组内按时间排。纯脚本。
+    const planned = planAssignments(assign, pack.tips, events, known => nextEventId(known));
+    const touched = planned.long.slice();
+
+    // 3 总结：找新增拐点、写现状摘要
+    const summaryOut = await callModel({
+      base, model, key, timeoutMs: 300000, maxTokens: 32000,
+      messages: [
+        { role: 'system', content: SUMMARY_PROMPT },
+        { role: 'user', content: buildSummaryMaterial(
+          events.filter(event => touched.some(item => item.id === event.id)),
+          touched
+        ) }
+      ]
+    });
+    if (!summaryOut.text) throw new BoardError('EMPTY', '总结没给出结果：' + (summaryOut.reason || 'unknown'));
+    const summary = parseSummary(summaryOut.text);
+    // 这一段什么都没解出来，就别往下走——后面要销毁贴士，宁可中断也不能白扔
+    const useful = touched.filter(item => {
+      const got = summary.get(item.id);
+      return got && (String(got.summary || '').trim() || (got.turns || []).length);
+    });
+    if (!useful.length) throw new BoardError('SHAPE', '总结结果解析不出来：' + String(summaryOut.text).slice(0, 160));
+
+    // 落盘：新建的、以及这一包拿到材料的老事件，各写一条新版本
+    const createdIds = new Set(planned.created.map(item => item.id));
+    const now = new Date().toISOString();
+    const next = [];
+    for (const item of touched) {
+      const patch = summary.get(item.id) || {};
+      const current = events.find(event => event.id === item.id) || null;
+      const merged = mergeEvent(current, {
+        id: item.id,
+        order: current ? current.order : (events.length + next.length + 1),
+        title: item.title,
+        summary: patch.summary || '',
+        turns: patch.turns || [],
+      });
+      const record = appendEvent(store.dataDir, {
+        workspaceId: workspace.id,
+        id: merged.id,
+        order: merged.order,
+        title: merged.title,
+        summary: merged.summary,
+        turns: merged.turns,
+        rev: merged.rev,
+        time: now,
+        by: 'consolidate'
+      });
+      next.push({ ...merged, order: record.order, rev: record.rev });
+    }
+
+    events = events
+      .filter(event => !next.some(item => item.id === event.id))
+      .concat(next)
+      .sort((a, b) => (a.order - b.order) || String(a.id).localeCompare(String(b.id)));
+
+    done.push({
+      tips: pack.tips.length,
+      tokens: pack.tokens,
+      span: [
+        timeStamp(pack.tips[0] && pack.tips[0].time),
+        timeStamp(pack.tips[pack.tips.length - 1] && pack.tips[pack.tips.length - 1].time)
+      ],
+      assigned: assign.size,
+      events: touched.length,
+      created: [...createdIds].length,
+      turns: touched.reduce((n, item) => n + (((summary.get(item.id) || {}).turns) || []).length, 0)
+    });
+    for (const tip of pack.tips) removed.push(tip.id);
+  }
+
+  // 看板草案：有拐点的事件才成条。旧的待确认草案作废，只留最新这一份。
+  for (const draft of readConsolidations(store.dataDir)) {
+    if (draft.workspaceId !== workspace.id || draft.status !== 'pending') continue;
+    appendConsolidation(store.dataDir, { ...draft, status: 'superseded' });
+  }
+  const entries = eventsToDraftEntries(events);
+  const draft = entries.length
+    ? appendConsolidation(store.dataDir, {
+      workspaceId: workspace.id,
+      sessionId,
+      status: 'pending',
+      source: {
+        packs: done.length,
+        tips: removed.length,
+        events: events.length,
+        model
+      },
+      entries
+    })
+    : null;
+
+  // 收完了才销毁。到这儿事件和摘要已经落盘，贴士留着只会被下一包再收一遍。
+  const killed = removeTips(store.dataDir, removed);
 
   return {
     ok: true,
+    packs: done,
+    events: events.length,
+    turns: events.reduce((n, event) => n + (event.turns || []).length, 0),
     draft,
-    tips: picked.length,
-    tokenIn: usedTokens,
-    related: related.length
+    entries: entries.length,
+    tips: removed.length,
+    removed: killed
   };
 }
 
