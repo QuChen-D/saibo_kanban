@@ -1321,7 +1321,11 @@ window.__ModuleLoader__.load({
               head = '没拿到锚：' + ((result && result.reason) || '未知原因');
             }
             const okNote = !!(result && (result.card === 'model' || result.card === 'cache'));
-            const note = head + ' · ' + hhmm(new Date().toISOString());
+            const pack = result && result.consolidated;
+            const packText = pack && Array.isArray(pack.packs) && pack.packs.length
+              ? ' · 收纳 ' + pack.packs.length + ' 包 → ' + (pack.events || 0) + ' 件事'
+              : '';
+            const note = head + packText + ' · ' + hhmm(new Date().toISOString());
             wsPatch({ note });
             loadWorkspace(sessionId);
             if (noteTimer.current) clearTimeout(noteTimer.current);
@@ -1639,13 +1643,13 @@ window.__ModuleLoader__.load({
             h('button', {
               className: 'skw-icon',
               disabled: refreshing,
-              title: refreshing ? '模型整理中（先逐条梳理，再写卡）…' : '刷新中心卡：按时间从最早的条目逐条梳理，再写一张中心卡',
+              title: refreshing ? '模型整理中（先逐条梳理，再写卡，最后把积压的贴士全部收纳）…' : '刷新：补收历史贴士、把积压的贴士全部收成事件，再重算中心卡',
               onClick: () => refreshFocus()
             }, refreshing ? '…' : '⟳'),
             h('button', {
               className: 'skw-icon',
               disabled: consolidating,
-              title: consolidating ? '正在把贴士梳理成看板草案…' : '收纳：把本工作区全部贴士压缩梳理成看板草案（还不入看板库）',
+              title: consolidating ? '正在把攒下的贴士收成事件…' : '收纳：不到 5000 也收，有多少收多少（收完这一包的贴士就销毁，内容进事件和草案）',
               onClick: () => runConsolidate()
             }, consolidating ? '…' : '⎘'),
             h('span', { className: 'skw-grow' }),

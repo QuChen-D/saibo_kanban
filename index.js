@@ -94,6 +94,8 @@ export function apply(ctx, config) {
           await harvestTips(ctx, store, settings, id, workspace.id, pair, startedAt);
         })().finally(() => { if (harvestInFlight.get(id) === job) harvestInFlight.delete(id); });
         harvestInFlight.set(id, job);
+        // 收完贴士看一眼攒够一包没有；够了就自己压一次，不等人点
+        job.then(() => autoConsolidate(ctx, store, settings, id)).catch(() => {});
       }
     } catch (error) {
       if (process.env.SAIBO_DEBUG) console.error('[saibo] session/event hook:', error);
@@ -1405,9 +1407,24 @@ export async function summarizeWorkspace(ctx, store, turnState, args, settings) 
     });
   }
   appendWorkspace(store.dataDir, record);
+
+  // 刷新是手动的那个入口：除了重算中心卡，还负责把积压的贴士全部收完。
+  // 正常对话里收纳是攒满一包自己跑；刷新是把「一次一包」连着跑几遍，走的还是同一个函数。
+  let consolidated = null;
+  try {
+    // 自动收纳可能正跑着，等它落地再接着收，别两个同时来
+    const running = consolidateInFlight.get(sessionId);
+    if (running) await running.catch(() => {});
+    consolidated = await consolidateWorkspace(ctx, store, { sessionId }, settings);
+  } catch (error) {
+    // 没贴士可收是正常情况，不当失败
+    consolidated = error && error.code === 'NO_TIPS' ? null : { error: error && error.message };
+  }
+
   return {
     ok: true, id: record.id, what: state.what, content: state.content, via, card: cardVia, reason,
-    slices: slicesDone, changed: changedSlices, cursorSeq: lastSeq, reused
+    slices: slicesDone, changed: changedSlices, cursorSeq: lastSeq, reused,
+    consolidated
   };
 }
 
@@ -1485,6 +1502,39 @@ export function closeWorkspace(ctx, store, turnState, args, settings) {
  * 刷新的时候要等它落地——否则你点得快一点，最后一轮的贴士还没写完，圈里就没有它。
  */
 const harvestInFlight = new Map();
+
+/**
+ * 正在收纳的那次，按会话记着。
+ *
+ * 收纳是自动的：贴士攒满一包就压一次，不用人点。一次收纳要跑几个来回，
+ * 所以得拦一道——同一篇不许两个收纳同时跑，否则两个都会以为自己是头一个。
+ */
+const consolidateInFlight = new Map();
+
+/**
+ * 攒够一包就自动收纳这一包。
+ *
+ * 「攒够」按没被收走的贴士总量算：到 5000 就是一包。正常对话里，聊着聊着自然就满了；
+ * 手动刷新走的是同一条路，只是它会把积压的全部收完。
+ *
+ * 不阻塞对话：收纳要跑几分钟，出结果了前端下次拉工作区就能看见。
+ */
+function autoConsolidate(ctx, store, settings, sessionId) {
+  if (!sessionId) return null;
+  if (consolidateInFlight.has(sessionId)) return consolidateInFlight.get(sessionId);
+  if (!settings || settings.workspaceSummaryModel === false) return null;
+  const workspace = workspaceForSession(store.dataDir, sessionId);
+  if (!workspace) return null;
+  const tips = tipsOfWorkspace(readTips(store.dataDir), workspace.id, workspace.sessions);
+  if (!tips.length) return null;
+  const total = tips.reduce((sum, tip) => sum + estimateTokens(tip.text), 0);
+  if (total < PACK_BUDGET) return null;
+  const job = consolidateWorkspace(ctx, store, { sessionId }, settings)
+    .catch(() => null)
+    .finally(() => { if (consolidateInFlight.get(sessionId) === job) consolidateInFlight.delete(sessionId); });
+  consolidateInFlight.set(sessionId, job);
+  return job;
+}
 
 /**
  * 收到用户消息时，取出「上一段 AI 输出 + 自那次输出之后的全部用户消息」。
