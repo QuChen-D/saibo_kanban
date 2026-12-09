@@ -1150,7 +1150,10 @@ export async function consolidateWorkspace(ctx, store, args, settings) {
       base, model, key, timeoutMs: 300000, maxTokens: 32000,
       messages: [
         { role: 'system', content: ASSIGN_PROMPT },
-        { role: 'user', content: buildAssignMaterial(events, pack.tips) }
+        { role: 'user', content: buildAssignMaterial(events, pack.tips, {
+          what: workspace.what || workspace.title || '',
+          content: workspace.content || workspace.summary || ''
+        }) }
       ]
     });
     if (!assignOut.text) throw new BoardError('EMPTY', '聚合没给出结果：' + (assignOut.reason || 'unknown'));

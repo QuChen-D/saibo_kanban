@@ -1324,7 +1324,8 @@ window.__ModuleLoader__.load({
             const pack = result && result.consolidated;
             const packText = pack && Array.isArray(pack.packs) && pack.packs.length
               ? ' · 收纳 ' + pack.packs.length + ' 包 → ' + (pack.events || 0) + ' 件事'
-              : '';
+                + ' / ' + (pack.entries || 0) + ' 条草案'
+              : (pack && pack.error ? ' · 收纳没成：' + pack.error : '');
             const note = head + packText + ' · ' + hhmm(new Date().toISOString());
             wsPatch({ note });
             loadWorkspace(sessionId);

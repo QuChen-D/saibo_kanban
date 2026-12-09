@@ -112,6 +112,20 @@ await ok('归属材料：给时间，不给摘要', () => {
   assert.ok(/\d\d-\d\d \d\d:\d\d/.test(material), '贴士要带时间');
 });
 
+await ok('归属材料：带上中心卡（纲），归事才有边界', () => {
+  const material = buildAssignMaterial(
+    [],
+    [{ id: 't1', text: '一句话', time: '2026-12-05T10:00:00.000Z' }],
+    { what: '做一个看板插件', content: '面向 harness 社区，开源' }
+  );
+  assert.ok(material.includes('【这个工作区在做什么】'));
+  assert.ok(material.includes('做一个看板插件'));
+  assert.ok(material.includes('面向 harness 社区'));
+  // 没给中心卡时不该凭空造一段
+  const bare = buildAssignMaterial([], []);
+  assert.ok(!bare.includes('【这个工作区在做什么】'));
+});
+
 // ---------- 拐点与摘要 ----------
 
 await ok('拐点：带时间，无拐点的不硬凑', () => {
