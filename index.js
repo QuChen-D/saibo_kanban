@@ -13,17 +13,20 @@ import { normalizeKinds, BoardError, condenseBody } from './core.js';
 import { readXlsxBuffer } from './lib/xlsx.js';
 import { buildImport, describeImport } from './lib/import-map.js';
 import {
-  workspaceForSession, listDrafts, appendWorkspace, readWorkspaces, newWorkspaceId, resolveWorkspace
+  workspaceForSession, appendWorkspace, readWorkspaces, newWorkspaceId, resolveWorkspace
 } from './lib/workspaces.js';
 import { fingerprintOf, fingerprintHintOf, fingerprintOfText, fingerprintHintOfText } from './lib/fingerprint.js';
 import {
   TIP_BUDGET, TIP_PROMPT, appendTip, estimateTokens, parseTips,
-  readDismiss, readTips, removeTips, retagTips, tipsOfWorkspace
+  readTips, removeTips, retagTips, tipsOfWorkspace
 } from './lib/tips.js';
 import {
-  appendMatter, markMatterMerged, matterByTitle, mattersOfWorkspace, readMatters, resolveMatterId
+  appendMatter, linkMatters, markMatterMerged, matterByTitle, mattersOfWorkspace,
+  readMatters, resolveMatterId, unlinkMatters
 } from './lib/matters.js';
-import { appendLinks } from './lib/linklog.js';
+import { appendLinks, linksOfMatter, readLinks } from './lib/linklog.js';
+import { appendPack, lastPackOf, readPacks } from './lib/packs.js';
+import { buildIndex, searchIndex } from './lib/recall.js';
 import {
   appendManuscript, manuscriptOf, MERGE_PROMPT, parseMerge,
   parseRevision, readManuscripts, REVISE_PROMPT, reviseInput
@@ -44,11 +47,12 @@ export function apply(ctx, config) {
   const turnState = new Map();
   const tools = createTools(store, {
     kinds,
-    maxBriefChars: Number.isFinite(settings.maxBriefChars) ? settings.maxBriefChars : 4000
+    maxBriefChars: Number.isFinite(settings.maxBriefChars) ? settings.maxBriefChars : 4000,
+    dataDir
   });
 
   // AI 只拿只读工具。写能力不在 AI 手里，就不存在「它会不会去写」这个问题。
-  const READ_ONLY_TOOLS = new Set(['board_brief', 'board_search']);
+  const READ_ONLY_TOOLS = new Set(['board_brief', 'board_search', 'board_recall']);
   for (const tool of tools) {
     if (!READ_ONLY_TOOLS.has(tool.name)) continue;
     ctx.effect(() => ctx.tools.register(tool), `saibo-kanban: ${tool.name}`);
@@ -135,6 +139,11 @@ async function dispatch(ctx, store, settings, turnState, method, args) {
         expectedRev: args.expectedRev,
         note: args.note || '页面修改'
       });
+      // 人挪到 done 也是回盒：done 不占列
+      if (result.item.status === 'done' && !result.item.archived) {
+        store.archive(args.id, { by: 'human', note: '完结回盒' });
+        result.item = store.get(args.id);
+      }
       return { item: publicItem(result.item), changed: result.changed, changes: result.changes };
     }
     case 'rollback': {
@@ -156,8 +165,23 @@ async function dispatch(ctx, store, settings, turnState, method, args) {
       const plan = buildImport(readXlsxBuffer(decodeData(args.data)));
       return applyPlan(store, plan, args.includeNotes === true);
     }
+    case 'board': {
+      return boardView(store, args);
+    }
     case 'workspace': {
       return workspaceView(ctx, store, turnState, args, settings);
+    }
+    case 'workspace.material': {
+      return workspaceMaterial(ctx, store, args);
+    }
+    case 'matters.search': {
+      return mattersSearch(store, args);
+    }
+    case 'matters.link': {
+      return mattersLink(store, args, true);
+    }
+    case 'matters.unlink': {
+      return mattersLink(store, args, false);
     }
     case 'workspace.summarize': {
       return summarizeWorkspace(ctx, store, turnState, args, settings);
@@ -168,8 +192,11 @@ async function dispatch(ctx, store, settings, turnState, method, args) {
     case 'workspace.save': {
       return saveWorkspace(ctx, store, args);
     }
-    case 'drafts.list': {
-      return { drafts: listDrafts(store.dataDir) };
+    case 'workspaces.list': {
+      return { workspaces: readWorkspaces(store.dataDir).map(ws => ({
+        id: ws.id, title: ws.what || ws.title || ws.id,
+        sessions: ws.sessions || [], state: ws.state || 'draft'
+      })) };
     }
     default:
       throw new Error(`未知方法: ${method}`);
@@ -304,8 +331,8 @@ function isRuntimeOnly(text) {
 }
 
 /**
- * 工作区抽屉：中心卡（纲）+ 这个工作区攒下的贴士（丛目）。
- * 贴士按落盘时间排，带叉掉次数；tipStats 给收纳进度条。
+ * 工作区抽屉 = 监工台：最近一包摘要 + 事稿列表（每个目的现状/任务/状态/拐点）
+ * + 贴士积压计数 + 每目的活卡与关联。
  */
 export function workspaceView(ctx, store, turnState, args, settings) {
   const sessionId = typeof args.sessionId === 'string' ? args.sessionId : '';
@@ -326,16 +353,6 @@ export function workspaceView(ctx, store, turnState, args, settings) {
   let workspace = resolveWorkspace(store.dataDir, sessionId, print.hash, print.hint);
   if (!workspace) workspace = ensureWorkspace(store, sessionId, print, 'view');
 
-  const focus = workspace
-    ? {
-      id: workspace.id,
-      what: workspace.what || workspace.title || '',
-      content: workspace.content || workspace.summary || '',
-      state: workspace.state || 'draft',
-      updatedAt: workspace.updatedAt || ''
-    }
-    : null;
-
   const allTips = workspace ? tipsOfWorkspace(readTips(store.dataDir), workspace.id, workspace.sessions) : [];
   let lastTurnAt = '';
   for (const tip of allTips) {
@@ -343,43 +360,206 @@ export function workspaceView(ctx, store, turnState, args, settings) {
     const at = tip.source.turnStartedAt ? tip.source.turnStartedAt : '';
     if (at > lastTurnAt) lastTurnAt = at;
   }
-  const dismissedBy = new Map();
-  for (const entry of readDismiss(store.dataDir)) {
-    if (entry.workspaceId && workspace && entry.workspaceId !== workspace.id) continue;
-    dismissedBy.set(entry.tipId, (dismissedBy.get(entry.tipId) || 0) + 1);
+
+  const matterRows = readMatters(store.dataDir);
+  const manuscriptRows = readManuscripts(store.dataDir);
+  const workspaces = readWorkspaces(store.dataDir);
+  const wsTitle = id => {
+    const ws = workspaces.find(w => w.id === id);
+    return ws ? (ws.what || ws.title || ws.id) : id;
+  };
+
+  const live = workspace ? mattersOfWorkspace(matterRows, workspace.id) : [];
+  const merged = workspace
+    ? matterRows.filter(row => row.workspaceId === workspace.id && row.mergedInto)
+    : [];
+  const tipCountBy = new Map();
+  for (const tip of allTips) {
+    const mu = resolveMatterId(matterRows, tip.mu);
+    tipCountBy.set(mu, (tipCountBy.get(mu) || 0) + 1);
   }
 
-  const ordered = allTips.slice().sort((a, b) => String(a.time || '').localeCompare(String(b.time || '')));
+  const matterView = row => {
+    const ms = manuscriptOf(manuscriptRows, workspace.id, row.id);
+    const card = liveCardFor(store, workspace.id, row.id);
+    return {
+      id: row.id,
+      title: row.title,
+      mergedInto: row.mergedInto || '',
+      related: (Array.isArray(row.related) ? row.related : [])
+        .map(r => ({ ws: r.ws, wsTitle: wsTitle(r.ws), matter: r.matter })),
+      tips: tipCountBy.get(row.id) || 0,
+      manuscript: ms ? {
+        rev: ms.rev, summary: ms.summary, task: ms.task,
+        status: ms.status, turns: ms.turns, pack: ms.pack, time: ms.time
+      } : null,
+      card: card ? { id: card.id, status: card.status, rev: card.rev } : null
+    };
+  };
+
   const tipBudget = Number.isFinite(settings.workspaceTipBudget) ? settings.workspaceTipBudget : TIP_BUDGET;
   const tipTokens = allTips.reduce((sum, tip) => sum + estimateTokens(tip.text), 0);
-  const node = tip => ({
-    id: tip.id,
-    title: String(tip.text || '').slice(0, 60),
-    body: String(tip.text || ''),
-    kind: 'tip',
-    status: 'tip',
-    statusLabel: '贴士',
-    scope: '',
-    rev: 1,
-    w: 0.4,
-    time: tip.time || '',
-    mu: tip.mu || '',
-    dismissed: dismissedBy.get(tip.id) || 0
-  });
 
   return {
     sessionId,
     topic,
-    focus,
-    tips: ordered.map(node),
+    workspace: workspace ? {
+      id: workspace.id,
+      title: workspace.what || workspace.title || '',
+      updatedAt: workspace.updatedAt || ''
+    } : null,
+    matters: live.map(matterView),
+    archived: merged.map(matterView),
+    lastPack: lastPackOf(readPacks(store.dataDir), workspace ? workspace.id : ''),
     tipStats: {
-      total: ordered.length,
+      total: allTips.length,
       tokens: tipTokens,
       budget: tipBudget,
       ratio: tipBudget > 0 ? Number((tipTokens / tipBudget).toFixed(3)) : 0,
       lastTurn: lastTurnAt
-    },
+    }
   };
+}
+
+/** 查原文：按这个目的挂接指针回会话文件物化原文片段，现读不存。 */
+export function workspaceMaterial(ctx, store, args) {
+  const sessionId = typeof args.sessionId === 'string' ? args.sessionId : '';
+  const matterId = typeof args.matterId === 'string' ? args.matterId : '';
+  if (!sessionId || !matterId) throw new BoardError('BAD_ARGS', '缺少会话或事目 id');
+  const workspace = workspaceForSession(store.dataDir, sessionId);
+  if (!workspace) throw new BoardError('NO_WORKSPACE', '没有这个工作区');
+  const links = linksOfMatter(readLinks(store.dataDir), matterId)
+    .filter(row => row.workspaceId === workspace.id);
+  const bySession = new Map();
+  for (const row of links) {
+    const lo = Number(row.seqLo), hi = Number(row.seqHi);
+    if (!row.sessionId || !Number.isFinite(lo) || !Number.isFinite(hi)) continue;
+    const list = bySession.get(row.sessionId) || [];
+    list.push({ lo: Math.min(lo, hi), hi: Math.max(lo, hi) });
+    bySession.set(row.sessionId, list);
+  }
+  const blocks = [];
+  for (const [sid, ranges] of bySession) {
+    let stream = [];
+    try { stream = fullStreamFromSessionFile(store, sid); } catch { stream = []; }
+    if (!stream.length) continue;
+    ranges.sort((a, b) => a.lo - b.lo);
+    const merged = [];
+    for (const r of ranges) {
+      const last = merged[merged.length - 1];
+      if (last && r.lo <= last.hi) last.hi = Math.max(last.hi, r.hi);
+      else merged.push({ ...r });
+    }
+    for (const r of merged) {
+      const slice = stream.filter(m => m.seq >= r.lo && m.seq <= r.hi);
+      if (!slice.length) continue;
+      blocks.push({
+        sessionId: sid, seqLo: r.lo, seqHi: r.hi,
+        text: slice.map(m => (m.role === 'user' ? '用户：' : 'AI：') + m.text).join(LF + LF)
+      });
+    }
+  }
+  return { matterId, blocks };
+}
+
+/**
+ * 主看板：活卡 + 泳道（工作区）+ 完结计数。
+ * 活卡 = 没归档、没被取代、没被并的；done 回盒后不进板，只进计数。
+ */
+export function boardView(store, args) {
+  const workspaces = readWorkspaces(store.dataDir);
+  const wsTitle = new Map(workspaces.map(ws => [ws.id, ws.what || ws.title || ws.id]));
+  const live = [];
+  let doneToday = 0;
+  let doneTotal = 0;
+  const today = new Date().toISOString().slice(0, 10);
+  for (const item of store.items.values()) {
+    if (item.archived) {
+      if (item.status === 'done') {
+        doneTotal += 1;
+        if (String(item.updatedAt || '').slice(0, 10) === today) doneToday += 1;
+      }
+      continue;
+    }
+    if (item.supersededBy || item.mergedInto) continue;
+    live.push(publicItem(item));
+  }
+  const laneOf = item => {
+    const src = item && item.source;
+    return src && src.type === 'matter' && typeof src.ref === 'string' && src.ref.includes('/')
+      ? src.ref.slice(0, src.ref.indexOf('/'))
+      : '';
+  };
+  const doneRecent = [];
+  for (const item of store.items.values()) {
+    if (item.archived && item.status === 'done') doneRecent.push(publicItem(item));
+  }
+  doneRecent.sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
+  return {
+    items: live.map(item => ({ ...item, lane: laneOf(item) })),
+    workspaces: workspaces
+      .filter(ws => ws.state !== 'merged')
+      .map(ws => ({ id: ws.id, title: wsTitle.get(ws.id) || ws.id })),
+    stats: { doneToday, doneTotal },
+    doneRecent: doneRecent.slice(0, 20)
+  };
+}
+
+/**
+ * 关联候选检索：TF-IDF 索引建在全区事目+事稿上（跨工作区）。
+ * 返回按分排的候选目，人挑一个落 related——机器给候选，结论人下。
+ */
+export function mattersSearch(store, args) {
+  const query = typeof args.query === 'string' ? args.query.trim() : '';
+  const exclude = typeof args.exclude === 'string' ? args.exclude : '';
+  const matterRows = readMatters(store.dataDir);
+  const manuscriptRows = readManuscripts(store.dataDir);
+  const workspaces = readWorkspaces(store.dataDir);
+  const wsTitle = new Map(workspaces.map(ws => [ws.id, ws.what || ws.title || ws.id]));
+
+  const items = new Map();
+  for (const ws of workspaces) {
+    if (ws.state === 'merged') continue;
+    for (const m of mattersOfWorkspace(matterRows, ws.id)) {
+      const key = ws.id + '/' + m.id;
+      const ms = manuscriptOf(manuscriptRows, ws.id, m.id);
+      items.set(key, {
+        id: key,
+        title: m.title,
+        body: [ms ? ms.summary : '', ms ? ms.task : '', ...(ms ? ms.turns : [])].join('\n'),
+        updatedAt: ms ? ms.time : m.time,
+        ws: ws.id, wsTitle: wsTitle.get(ws.id) || ws.id, matter: m.id,
+        summary: ms ? String(ms.summary || '').slice(0, 300) : ''
+      });
+    }
+  }
+  if (exclude && items.has(exclude)) items.delete(exclude);
+  if (!items.size) return { candidates: [] };
+  const index = buildIndex(items);
+  const hits = searchIndex(index, items, [{ text: query, weight: 1 }], { limit: 12, threshold: 2, minIdf: 0.3 });
+  return {
+    candidates: hits
+      .filter(hit => hit.reason !== '低分')
+      .map(hit => ({
+        ws: hit.item.ws, wsTitle: hit.item.wsTitle, matter: hit.item.matter,
+        title: hit.item.title, summary: hit.item.summary,
+        score: Number(hit.score.toFixed(2)), reason: hit.reason
+      }))
+  };
+}
+
+/** 关联/拆关联：两个工作区的两个目互记 related。 */
+export function mattersLink(store, args, link) {
+  const find = (wsId, matterId) => {
+    if (!wsId || !matterId) return null;
+    return readMatters(store.dataDir)
+      .find(row => row.workspaceId === wsId && row.id === matterId && !row.mergedInto) || null;
+  };
+  const a = find(args.workspaceId, args.matterId);
+  const b = find(args.otherWorkspaceId, args.otherMatterId);
+  if (!a || !b) throw new BoardError('NO_MATTER', '事目不存在或已被并掉');
+  const ok = link ? linkMatters(store.dataDir, a, b) : unlinkMatters(store.dataDir, a, b);
+  return { ok };
 }
 
 const LF = String.fromCharCode(10);
@@ -530,7 +710,7 @@ function newPackId() {
 /** 删削读出的状态 → 看板卡状态。料里没说的不动。 */
 const CARD_STATUS = {
   '在推进': 'in_progress', '推进': 'in_progress',
-  '搁置': 'backlog', '卡住': 'blocked', '完结': 'done'
+  '待动手': 'todo', '搁置': 'backlog', '卡住': 'blocked', '完结': 'done'
 };
 
 /** 这个目的活卡：挂在 source.ref = 工作区/目号 上，没被取代、被并、收档的。 */
@@ -556,23 +736,26 @@ function issueCard(store, workspaceId, matter, manuscript, result) {
   try {
     const live = liveCardFor(store, workspaceId, matter.id);
     if (!live) {
-      store.record({
+      const created = store.record({
         title: matter.title, kind: 'task',
         status: wantStatus || 'backlog',
         scope: matter.title, body,
         source: { type: 'matter', ref }
       }, { by: 'ai', note: '发卡' });
       result.cards.issued += 1;
+      // 完结即回盒：done 不占列，档案留在卡链上
+      if (wantStatus === 'done') store.archive(created.id, { by: 'ai', note: '完结回盒' });
       return;
     }
     if (manuscript.newTurns) {
-      store.supersede(live.id, {
+      const swapped = store.supersede(live.id, {
         title: matter.title, kind: 'task',
         status: wantStatus || 'in_progress',
         scope: matter.title, body,
         source: { type: 'matter', ref }
       }, { expectedRev: live.rev, by: 'ai', note: '拐点换卡' });
       result.cards.superseded += 1;
+      if (wantStatus === 'done') store.archive(swapped.created.id, { by: 'ai', note: '完结回盒' });
       return;
     }
     const patch = {};
@@ -580,6 +763,7 @@ function issueCard(store, workspaceId, matter, manuscript, result) {
     if (wantStatus && live.status !== wantStatus) patch.status = wantStatus;
     if (Object.keys(patch).length) {
       store.update(live.id, patch, { expectedRev: live.rev, by: 'ai', note: '跟随事稿' });
+      if (wantStatus === 'done') store.archive(live.id, { by: 'ai', note: '完结回盒' });
       result.cards.revised += 1;
     }
   } catch { /* 发卡失败不拖垮收纳——稿和台账已经落盘，卡下包再补 */ }
@@ -781,6 +965,13 @@ async function consolidateInner(ctx, store, args, settings) {
       result.failed.push({ matterId: job.matterId, why: error && error.message ? error.message : 'unknown' });
     }
   }
+  // 包账：监工台「最近一包」的数据源
+  appendPack(store.dataDir, {
+    pack, workspaceId: workspace.id,
+    merged: result.merged, revised: result.revised, splits: result.splits,
+    failed: result.failed, destroyed: result.destroyed, kept: result.kept,
+    cards: result.cards
+  });
   return result;
 }
 
@@ -1202,7 +1393,8 @@ function publicItem(item) {
     rev: item.rev,
     updatedAt: item.updatedAt,
     supersededBy: item.supersededBy,
-    mergedInto: item.mergedInto
+    mergedInto: item.mergedInto,
+    source: item.source || null
   };
 }
 

@@ -55,28 +55,26 @@ const ok = async (name, fn) => {
   console.log('  ok', name);
 };
 
-await ok('工作区返回话题；贴士圈初始是空的', () => {
+await ok('工作区返回话题；目表和积压初始是空的', () => {
   const out = workspaceView(ctx, store, turnState, { sessionId: 's1' }, {});
   assert.equal(out.sessionId, 's1');
   assert.ok(out.topic.length > 0, '话题不能为空');
-  assert.equal(out.tips.length, 0, '这个会话还没收过贴士，圈应该是空的');
-  assert.ok(out.tipStats, '要把圈子统计交出来');
-  assert.equal(typeof out.tipStats.total, 'number');
-  assert.ok(out.focus && out.focus.id, '第一次看就要有草稿');
+  assert.equal(out.matters.length, 0, '还没有立起来的目');
+  assert.ok(out.tipStats, '要把积压统计交出来');
+  assert.equal(out.tipStats.total, 0, '这个会话还没收过贴士');
+  assert.ok(out.workspace && out.workspace.id, '第一次看就要有工作区');
 });
 
-await ok('收了贴士之后，圈上就是贴士', () => {
+await ok('收了贴士之后，积压计数跟着长', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'saibo-kanban-tips-'));
   const store2 = new Store({ dataDir: dir, kinds }).load();
   const first = workspaceView(ctx, store2, turnState, { sessionId: 's1' }, {});
   const ws = workspaceForSession(dir, 's1');
-  assert.ok(ws, '第一次看工作区就要有草稿');
-  appendTip(dir, { text: '看板是任务管理，贴士是记忆碎片，混在一起两边都会脏', workspaceId: first.focus.id, time: '2026-12-02T01:00:00.000Z', source: { sessionId: 's1', turnStartedAt: '2026-12-02T01:00:00.000Z' } });
-  appendTip(dir, { text: '今天的天气不错，适合出门散步', workspaceId: first.focus.id, time: '2026-12-02T02:00:00.000Z', source: { sessionId: 's1', turnStartedAt: '2026-12-02T02:00:00.000Z' } });
+  assert.ok(ws, '第一次看工作区就要有工作区');
+  appendTip(dir, { text: '看板是任务管理，贴士是记忆碎片，混在一起两边都会脏', mu: 'e1', workspaceId: first.workspace.id, time: '2026-12-02T01:00:00.000Z', source: { sessionId: 's1', turnStartedAt: '2026-12-02T01:00:00.000Z' } });
+  appendTip(dir, { text: '今天的天气不错，适合出门散步', mu: 'e1', workspaceId: first.workspace.id, time: '2026-12-02T02:00:00.000Z', source: { sessionId: 's1', turnStartedAt: '2026-12-02T02:00:00.000Z' } });
   const out = workspaceView(ctx, store2, turnState, { sessionId: 's1' }, {});
-  assert.equal(out.tips.length, 2, '两条贴士都要上圈');
-  assert.ok(out.tips.every(tip => tip.kind === 'tip'), '圈上只放贴士');
-  assert.equal(out.tipStats.total, 2);
+  assert.equal(out.tipStats.total, 2, '两条贴士都压着');
 });
 
 await ok('老贴士（没有归属字段）按来源会话认回来，升级后不会全空', () => {
@@ -88,35 +86,32 @@ await ok('老贴士（没有归属字段）按来源会话认回来，升级后�
   appendTip(dirL, { text: '别人的老贴士', source: { sessionId: 's9', turnStartedAt: 't1' } });
   const out = workspaceView(ctx, store5, turnState, { sessionId: 's1' }, {});
   assert.equal(out.tipStats.total, 1, '同会话的老贴士要认回来，实际 ' + out.tipStats.total);
-  assert.ok(out.tips[0].body.includes('升级前'));
-  assert.ok(ws.focus && ws.focus.id, '第一次看就要有草稿');
+  assert.ok(ws.workspace && ws.workspace.id, '第一次看就要有工作区');
 });
 
-await ok('别的草稿的贴士不会混进来', () => {
+await ok('别的工作区的贴士不会混进来', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'saibo-kanban-own-'));
   const store3 = new Store({ dataDir: dir, kinds }).load();
   const mine = workspaceView(ctx, store3, turnState, { sessionId: 's1' }, {});
-  appendTip(dir, { text: '属于 s1 的贴士', workspaceId: mine.focus.id, source: { sessionId: 's1', turnStartedAt: 't1' } });
-  appendTip(dir, { text: '不属于这里', workspaceId: 'w-别的草稿', source: { sessionId: 's2', turnStartedAt: 't1' } });
+  appendTip(dir, { text: '属于 s1 的贴士', workspaceId: mine.workspace.id, source: { sessionId: 's1', turnStartedAt: 't1' } });
+  appendTip(dir, { text: '不属于这里', workspaceId: 'w-别的工作区', source: { sessionId: 's2', turnStartedAt: 't1' } });
   const out = workspaceView(ctx, store3, turnState, { sessionId: 's1' }, {});
-  assert.equal(out.tipStats.total, 1, '只能看到自己草稿的贴士，实际 ' + out.tipStats.total);
-  assert.ok(out.tips.every(tip => tip.body === '属于 s1 的贴士'));
+  assert.equal(out.tipStats.total, 1, '只能看到自己工作区的贴士，实际 ' + out.tipStats.total);
 });
 
-await ok('进度条：按 token 算占用，贴士全部上圈不按阈值切', () => {
+await ok('积压条：按 token 算占用', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'saibo-kanban-bar-'));
   const store4 = new Store({ dataDir: dir, kinds }).load();
   const ws = workspaceView(ctx, store4, turnState, { sessionId: 's1' }, {});
   for (let i = 0; i < 5; i += 1) {
     appendTip(dir, {
       text: '第 ' + i + ' 条贴士：看板是任务管理，贴士是记忆碎片',
-      workspaceId: ws.focus.id,
+      workspaceId: ws.workspace.id,
       source: { sessionId: 's1', turnStartedAt: 't' + i }
     });
   }
   const out = workspaceView(ctx, store4, turnState, { sessionId: 's1' }, {});
   assert.equal(out.tipStats.total, 5);
-  assert.equal(out.tips.length, 5, '全部上圈，不再按阈值筛');
   assert.equal(out.tipStats.budget, 6000, '收纳容量 6000 token');
   assert.ok(out.tipStats.tokens > 0, '要算出 token 占用');
   assert.ok(out.tipStats.ratio > 0 && out.tipStats.ratio < 1, '占比在 0..1 之间，实际 ' + out.tipStats.ratio);
@@ -136,7 +131,7 @@ await ok('没有会话消息时返回空工作区', () => {
     }
   };
   const out = workspaceView(empty, store, new Map(), { sessionId: 's2' }, {});
-  assert.deepEqual(out.tips, []);
+  assert.deepEqual(out.matters, []);
 });
 
 await ok('刷新：落一条草稿，门面拿第一句用户话', async () => {

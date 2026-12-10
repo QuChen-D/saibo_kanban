@@ -95,7 +95,7 @@ const emit = (type, data) => {
 };
 
 await ok('AI 只拿到只读工具', () => {
-  assert.deepEqual(registered.slice().sort(), ['board_brief', 'board_search']);
+  assert.deepEqual(registered.slice().sort(), ['board_brief', 'board_recall', 'board_search']);
 });
 
 await ok('一轮结束会真的写出贴士', async () => {

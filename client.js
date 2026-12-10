@@ -12,18 +12,23 @@ window.__ModuleLoader__.load({
       { id: 'design', label: '设计' }
     ];
     const STATUSES = [
-      { id: 'backlog', label: '待规划' },
+      { id: 'backlog', label: '搁置' },
       { id: 'todo', label: '待办' },
       { id: 'in_progress', label: '进行中' },
       { id: 'in_review', label: '待验收' },
       { id: 'done', label: '已完成' },
       { id: 'blocked', label: '受阻' }
     ];
-    const SCOPES = ['看板插件', '存储', '表单', '导入', '编排', '记忆'];
+    /** 流转区只有活卡：backlog 在搁架、done 回盒，都不占列。 */
+    const FLOW_COLS = ['todo', 'in_progress', 'in_review', 'blocked'];
     const kindLabel = id => (KINDS.find(k => k.id === id) || { label: id }).label;
     const statusLabel = id => (STATUSES.find(s => s.id === id) || { label: id }).label;
+    const MS_DOT = {
+      '在推进': '#2563eb', '待动手': '#64748b', '搁置': '#9aa1ad',
+      '卡住': '#dc2626', '完结': '#16a34a'
+    };
 
-    /** 列表只显示正文第一行（结论）；全文靠悬浮/详情。 */
+    /** 列表只显示正文第一行（结论）；全文靠详情。 */
     function displayContent(body) {
       if (!body) return '—';
       const lines = String(body).split('\n').map(s => s.trim()).filter(Boolean);
@@ -40,7 +45,22 @@ window.__ModuleLoader__.load({
       return btoa(s);
     }
 
-    async function api(method, args) {      const res = await fetch('/saibo-kanban/api', {
+    function hhmm(iso) {
+      const d = new Date(iso);
+      if (Number.isNaN(d.getTime())) return '';
+      const p = v => String(v).padStart(2, '0');
+      return p(d.getHours()) + ':' + p(d.getMinutes());
+    }
+
+    function dayStamp(iso) {
+      const d = new Date(iso);
+      if (Number.isNaN(d.getTime())) return '';
+      const p = v => String(v).padStart(2, '0');
+      return d.getMonth() + 1 + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+    }
+
+    async function api(method, args) {
+      const res = await fetch('/saibo-kanban/api', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ method, args: args || {} })
@@ -55,9 +75,6 @@ window.__ModuleLoader__.load({
       .sk * { box-sizing:border-box; }
       .sk-head { display:flex; align-items:center; gap:12px; padding:12px 18px; border-bottom:1px solid var(--dsw-alias-border-l1,#e6e7eb); background:var(--dsw-alias-bg-layer-1,#fff); flex:none; }
       .sk-title { font-weight:650; font-size:15px; }
-      .sk-tabs { display:flex; gap:2px; padding:3px; border:1px solid var(--dsw-alias-border-l1,#e6e7eb); border-radius:9px; background:var(--dsw-alias-bg-layer-2,#fbfbfc); }
-      .sk-tab { border:0; background:transparent; color:var(--dsw-alias-label-secondary,#6b7280); padding:5px 12px; border-radius:7px; font:inherit; font-weight:550; cursor:pointer; }
-      .sk-tab.on { background:var(--dsw-alias-bg-layer-1,#fff); color:var(--dsw-alias-label-primary,#17181a); box-shadow:0 1px 2px rgba(16,24,40,.08); }
       .sk-search { margin-left:auto; width:min(280px,30vw); padding:6px 10px; border:1px solid var(--dsw-alias-border-l1,#e6e7eb); border-radius:8px; background:var(--dsw-alias-bg-layer-1,#fff); color:inherit; font:inherit; outline:none; }
       .sk-search:focus { border-color:var(--dsw-alias-brand-primary,#2563eb); }
       .sk-btn { border:1px solid var(--dsw-alias-border-l1,#e6e7eb); background:var(--dsw-alias-bg-layer-1,#fff); color:inherit; border-radius:7px; padding:5px 11px; font:inherit; font-size:12.5px; font-weight:550; cursor:pointer; }
@@ -68,55 +85,30 @@ window.__ModuleLoader__.load({
       .sk-quick { display:flex; gap:8px; align-items:center; margin-bottom:12px; background:var(--dsw-alias-bg-layer-1,#fff); border:1px solid var(--dsw-alias-border-l1,#e6e7eb); border-radius:10px; padding:8px 12px; }
       .sk-quick input { flex:1; border:0; outline:none; background:transparent; color:inherit; font:inherit; padding:4px; }
       .sk-quick .sk-k { color:var(--dsw-alias-label-secondary,#6b7280); font-size:12px; }
-      .sk-panel { background:var(--dsw-alias-bg-layer-1,#fff); border:1px solid var(--dsw-alias-border-l1,#e6e7eb); border-radius:10px; overflow:hidden; }
-      .sk-row { display:flex; align-items:center; gap:8px; padding:6px 10px; border-top:1px solid var(--dsw-alias-border-l1,#f0f1f4); }
-      .sk-row:first-child { border-top:0; }
-      .sk-row:hover { background:var(--dsw-alias-bg-layer-2,#fbfbfc); }
-      .sk-id { font-family:ui-monospace,Consolas,monospace; font-size:11.5px; color:var(--dsw-alias-label-secondary,#6b7280); width:86px; flex:none; }
-      .sk-name { flex:0 0 260px; max-width:260px; cursor:text; border-radius:5px; padding:2px 4px; margin:-2px -4px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-      .sk-content { flex:1 1 auto; min-width:0; font-size:12.5px; color:var(--dsw-alias-label-secondary,#6b7280); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; cursor:pointer; padding:2px 4px; }
-      .sk-caret { border:0; background:transparent; color:inherit; font-size:10px; cursor:pointer; padding:0 1px; opacity:.5; }
-      .sk-caret:hover { opacity:1; }
-      .sk-caret.on { opacity:1; color:var(--dsw-alias-brand-primary,#2563eb); }
-      .sk-hcell { display:flex; align-items:center; gap:2px; }
-      .sk-hcell .sk-sel { min-width:0; flex:1 1 auto; }
-      .sk-sort { user-select:none; }
-      .sk-sort:hover { color:var(--dsw-alias-label-primary,#17181a); }
-      .sk-sort.on { color:var(--dsw-alias-brand-primary,#2563eb); }
-      .sk-time { width:92px; flex:none; text-align:right; font-size:11.5px; color:var(--dsw-alias-label-secondary,#6b7280); }
-      .sk-th .sk-time { cursor:pointer; }
-      .sk-group { display:flex; align-items:center; gap:8px; padding:7px 10px; background:var(--dsw-alias-bg-layer-2,#f7f8fa); border-top:1px solid var(--dsw-alias-border-l1,#e6e7eb); font-weight:600; font-size:12.5px; color:var(--dsw-alias-label-secondary,#6b7280); cursor:pointer; user-select:none; }
-      .sk-group:hover { background:var(--dsw-alias-bg-layer-1,#f0f1f4); }
-      .sk-group-toggle { width:20px; height:20px; flex:none; display:inline-flex; align-items:center; justify-content:center; border:0; background:transparent; color:inherit; font-size:11px; line-height:1; cursor:pointer; border-radius:4px; padding:0; }
-      .sk-group-toggle:hover { background:var(--dsw-alias-bg-base,#fff); color:var(--dsw-alias-label-primary,#17181a); }
-      .sk-group-name { font-weight:650; color:var(--dsw-alias-label-primary,#17181a); }
-      .sk-group-stats { color:var(--dsw-alias-label-secondary,#6b7280); font-weight:500; font-size:11.5px; }
-      .sk-group-mid { flex:1; }
-      .sk-group-n { font-weight:500; }
-      .sk-body-text { white-space:pre-wrap; max-height:240px; overflow:auto; background:var(--dsw-alias-bg-layer-2,#f7f8fa); border:1px dashed var(--dsw-alias-border-l1,#e6e7eb); border-radius:7px; padding:7px 10px; font-size:12.5px; line-height:1.55; cursor:pointer; }
-      .sk-card-body { margin-top:4px; font-size:12px; color:var(--dsw-alias-label-secondary,#6b7280); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; line-height:1.5; }
-      .sk-name:hover { background:var(--dsw-alias-bg-layer-2,#f3f4f6); }
-      .sk-name input { width:100%; border:1px solid var(--dsw-alias-brand-primary,#2563eb); border-radius:5px; padding:2px 4px; background:var(--dsw-alias-bg-layer-1,#fff); color:inherit; font:inherit; outline:none; }
-      .sk-sel { border:1px solid transparent; background:transparent; color:inherit; font:inherit; font-size:12px; border-radius:6px; padding:3px 4px; cursor:pointer; max-width:110px; }
-      .sk-sel:hover { border-color:var(--dsw-alias-border-l1,#e6e7eb); background:var(--dsw-alias-bg-layer-1,#fff); }
-      .sk-rev { width:48px; flex:none; text-align:right; font-size:11.5px; color:var(--dsw-alias-label-secondary,#6b7280); }
-      .sk-num { width:36px; flex:none; text-align:right; font-size:11.5px; color:var(--dsw-alias-label-secondary,#6b7280); }
-      .sk-th { background:var(--dsw-alias-bg-layer-2,#f7f8fa); font-size:11.5px; font-weight:600; color:var(--dsw-alias-label-secondary,#6b7280); position:sticky; top:0; z-index:1; }
-      .sk-filter { background:var(--dsw-alias-bg-layer-2,#fbfbfc); border-bottom:1px solid var(--dsw-alias-border-l1,#e6e7eb); padding:4px 12px; gap:8px; }
-      .sk-col-k { width:84px; flex:none; }
-      .sk-col-s { width:100px; flex:none; }
-      .sk-col-sc { width:140px; flex:none; }
-      .sk-detail-btn { white-space:nowrap; min-width:52px; padding:4px 8px; font-size:12px; }
-      .sk-row.arch { opacity:.6; }
-      .sk-badge { margin-left:6px; font-size:10.5px; color:var(--dsw-alias-label-secondary,#6b7280); border:1px solid var(--dsw-alias-border-l1,#e6e7eb); border-radius:999px; padding:0 6px; vertical-align:1px; }
-      .sk-board { display:grid; grid-template-columns:repeat(6,minmax(160px,1fr)); gap:10px; align-items:start; }
-      .sk-col { background:var(--dsw-alias-bg-layer-2,#f3f4f6); border:1px solid var(--dsw-alias-border-l1,#e6e7eb); border-radius:10px; min-height:110px; }
-      .sk-col-head { display:flex; align-items:center; gap:6px; padding:9px 11px; font-weight:600; font-size:12.5px; color:var(--dsw-alias-label-secondary,#6b7280); border-bottom:1px solid var(--dsw-alias-border-l1,#e6e7eb); }
-      .sk-col-body { padding:7px; display:flex; flex-direction:column; gap:7px; min-height:70px; }
+      .sk-counter { display:inline-flex; align-items:center; gap:6px; border:1px solid var(--dsw-alias-border-l1,#e6e7eb); background:var(--dsw-alias-bg-layer-1,#fff); border-radius:999px; padding:4px 12px; font-size:12px; font-weight:550; color:var(--dsw-alias-label-secondary,#6b7280); cursor:pointer; }
+      .sk-counter:hover { border-color:var(--dsw-alias-border-l2,#c9ccd3); color:var(--dsw-alias-label-primary,#17181a); }
+      .sk-counter b { color:var(--dsw-alias-brand-primary,#2563eb); }
+      .sk-lane { border:1px solid var(--dsw-alias-border-l1,#e6e7eb); border-radius:12px; background:var(--dsw-alias-bg-layer-1,#fff); margin-bottom:14px; overflow:hidden; }
+      .sk-lane-head { display:flex; align-items:center; gap:10px; padding:9px 14px; background:var(--dsw-alias-bg-layer-2,#f7f8fa); border-bottom:1px solid var(--dsw-alias-border-l1,#e6e7eb); }
+      .sk-lane-name { font-weight:650; font-size:13px; }
+      .sk-lane-stats { font-size:11.5px; color:var(--dsw-alias-label-secondary,#6b7280); }
+      .sk-rack { border-bottom:1px dashed var(--dsw-alias-border-l1,#e6e7eb); }
+      .sk-rack-bar { display:flex; align-items:center; gap:8px; padding:6px 14px; font-size:12px; color:var(--dsw-alias-label-secondary,#6b7280); cursor:pointer; user-select:none; }
+      .sk-rack-bar:hover { background:var(--dsw-alias-bg-layer-2,#fbfbfc); }
+      .sk-rack-list { padding:4px 14px 10px; display:flex; flex-wrap:wrap; gap:6px; }
+      .sk-rack-card { border:1px solid var(--dsw-alias-border-l1,#e6e7eb); border-radius:8px; padding:5px 9px; font-size:12px; background:var(--dsw-alias-bg-layer-2,#fafbfc); color:var(--dsw-alias-label-secondary,#4b5563); cursor:pointer; max-width:280px; }
+      .sk-rack-card:hover { border-color:var(--dsw-alias-brand-primary,#2563eb); }
+      .sk-rack-card .m { font-size:10.5px; color:var(--dsw-alias-label-tertiary,#9aa1ad); margin-top:2px; }
+      .sk-board { display:grid; grid-template-columns:repeat(4,minmax(160px,1fr)); gap:10px; align-items:start; padding:10px 12px 12px; }
+      .sk-col { background:var(--dsw-alias-bg-layer-2,#f3f4f6); border:1px solid var(--dsw-alias-border-l1,#e6e7eb); border-radius:10px; min-height:90px; }
+      .sk-col-head { display:flex; align-items:center; gap:6px; padding:8px 11px; font-weight:600; font-size:12.5px; color:var(--dsw-alias-label-secondary,#6b7280); border-bottom:1px solid var(--dsw-alias-border-l1,#e6e7eb); }
+      .sk-col-body { padding:7px; display:flex; flex-direction:column; gap:7px; min-height:56px; }
       .sk-col.over { outline:2px dashed var(--dsw-alias-brand-primary,#2563eb); outline-offset:-3px; }
       .sk-card { background:var(--dsw-alias-bg-layer-1,#fff); border:1px solid var(--dsw-alias-border-l1,#e6e7eb); border-radius:9px; padding:8px 10px; cursor:grab; position:relative; }
       .sk-card .t { font-weight:550; line-height:1.4; font-size:13px; }
-      .sk-card .m { margin-top:5px; display:flex; gap:6px; color:var(--dsw-alias-label-secondary,#6b7280); font-size:11.5px; }
+      .sk-card .m { margin-top:5px; display:flex; gap:6px; color:var(--dsw-alias-label-secondary,#6b7280); font-size:11.5px; flex-wrap:wrap; }
+      .sk-card-body { margin-top:4px; font-size:12px; color:var(--dsw-alias-label-secondary,#6b7280); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; line-height:1.5; }
+      .sk-tag { font-size:10.5px; border:1px solid var(--dsw-alias-border-l1,#e6e7eb); border-radius:999px; padding:0 6px; color:var(--dsw-alias-label-tertiary,#9aa1ad); }
       .sk-drawer { position:absolute; top:0; right:0; bottom:0; width:min(460px,92%); background:var(--dsw-alias-bg-layer-1,#fff); border-left:1px solid var(--dsw-alias-border-l1,#e6e7eb); box-shadow:-8px 0 24px rgba(16,24,40,.08); display:flex; flex-direction:column; z-index:5; }
       .sk-drawer-head { display:flex; align-items:center; gap:8px; padding:12px 14px; border-bottom:1px solid var(--dsw-alias-border-l1,#e6e7eb); }
       .sk-drawer-body { flex:1; overflow:auto; padding:14px; display:flex; flex-direction:column; gap:12px; }
@@ -132,68 +124,34 @@ window.__ModuleLoader__.load({
       .sk-toast { position:absolute; left:50%; bottom:18px; transform:translateX(-50%); background:var(--dsw-alias-label-primary,#17181a); color:var(--dsw-alias-bg-base,#fff); padding:8px 14px; border-radius:9px; font-size:12.5px; z-index:9; }
       .sk-empty { padding:40px; text-align:center; color:var(--dsw-alias-label-secondary,#6b7280); }
       .sk-modal { position:absolute; inset:0; background:rgba(15,18,25,.35); display:flex; align-items:center; justify-content:center; z-index:8; }
-      .sk-dialog { width:min(520px,92%); background:var(--dsw-alias-bg-layer-1,#fff); border:1px solid var(--dsw-alias-border-l1,#e6e7eb); border-radius:12px; box-shadow:0 18px 48px rgba(16,24,40,.22); padding:16px; display:flex; flex-direction:column; gap:10px; }
+      .sk-dialog { width:min(520px,92%); background:var(--dsw-alias-bg-layer-1,#fff); border:1px solid var(--dsw-alias-border-l1,#e6e7eb); border-radius:12px; box-shadow:0 18px 48px rgba(16,24,40,.22); padding:16px; display:flex; flex-direction:column; gap:10px; max-height:80%; overflow:auto; }
       .sk-dialog h3 { margin:0; font-size:15px; }
       .sk-dialog .hint { color:var(--dsw-alias-label-secondary,#6b7280); font-size:12px; line-height:1.6; }
       .sk-dialog .row { display:flex; gap:8px; justify-content:flex-end; }
-      .sk-dialog input[type=file] { font:inherit; font-size:12.5px; }
       .sk-kv { display:flex; gap:12px; flex-wrap:wrap; font-size:12.5px; }
       .sk-kv b { font-weight:650; }
-      .sk-drafts { display:flex; flex-direction:column; gap:8px; max-width:720px; }
-      .sk-draft-row { padding:10px 12px; border:1px solid var(--dsw-alias-border-l1,#e6e7eb); border-radius:9px; background:var(--dsw-alias-bg-layer-1,#fff); cursor:pointer; }
-      .sk-draft-row:hover { border-color:var(--dsw-alias-border-l2,#c9ccd3); }
-      .sk-draft-row.editing { cursor:default; display:flex; flex-direction:column; gap:7px; }
-      .sk-draft-in { font:inherit; font-weight:600; padding:6px 8px; border:1px solid var(--dsw-alias-border-l1,#e6e7eb); border-radius:6px; }
-      .sk-draft-ta { font:inherit; font-size:12.5px; line-height:1.5; min-height:74px; padding:6px 8px; border:1px solid var(--dsw-alias-border-l1,#e6e7eb); border-radius:6px; resize:vertical; }
-      .sk-draft-acts { display:flex; gap:6px; }
-      .sk-draft-t { font-size:13px; font-weight:600; }
-      .sk-draft-s { margin-top:2px; font-size:12px; color:var(--dsw-alias-label-secondary,#6b7280); overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
-      .sk-draft-m { margin-top:4px; font-size:11px; color:var(--dsw-alias-label-secondary,#6b7280); }
-      .sk-draft-empty { padding:28px 8px; color:var(--dsw-alias-label-secondary,#6b7280); font-size:12.5px; line-height:1.8; }
-      .sk-draft-tip { font-size:12px; line-height:1.7; color:var(--dsw-alias-label-secondary,#6b7280); margin-bottom:10px; }
-      .sk-draft-empty-t { font-size:13.5px; font-weight:600; color:var(--dsw-alias-label-primary,#17181a); margin-bottom:4px; }
-      .sk-docs { display:flex; gap:14px; height:calc(100vh - 220px); min-height:320px; }
-      .sk-doclist { width:280px; flex:none; overflow:auto; border:1px solid var(--dsw-alias-border-l1,#e6e7eb); border-radius:10px; background:var(--dsw-alias-bg-layer-1,#fff); padding:6px; }
-      .sk-docrow { padding:8px 10px; border-radius:8px; cursor:pointer; }
-      .sk-docrow:hover { background:var(--dsw-alias-bg-layer-2,#f5f7fb); }
-      .sk-docrow.on { background:rgba(37,99,235,.09); }
-      .sk-doc-t { font-size:13px; font-weight:600; line-height:1.4; overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
-      .sk-doc-m { margin-top:3px; font-size:11px; color:var(--dsw-alias-label-secondary,#6b7280); }
-      .sk-docmain { flex:1; min-width:0; display:flex; flex-direction:column; border:1px solid var(--dsw-alias-border-l1,#e6e7eb); border-radius:10px; background:var(--dsw-alias-bg-layer-1,#fff); overflow:hidden; }
-      .sk-docbar { display:flex; align-items:center; gap:8px; padding:8px 10px; border-bottom:1px solid var(--dsw-alias-border-l1,#e6e7eb); }
-      .sk-docid { font-family:ui-monospace,Consolas,monospace; font-size:11.5px; color:var(--dsw-alias-label-secondary,#6b7280); }
-      .sk-docstate { font-size:11px; color:var(--dsw-alias-label-secondary,#6b7280); }
-      .sk-docedit { flex:1; min-height:0; width:100%; border:0; outline:none; resize:none; padding:12px 14px; font:400 13px/1.7 ui-monospace,Consolas,"Microsoft YaHei",monospace; background:transparent; color:inherit; }
+      .sk-sel { border:1px solid transparent; background:transparent; color:inherit; font:inherit; font-size:12px; border-radius:6px; padding:3px 4px; cursor:pointer; max-width:110px; }
+      .sk-sel:hover { border-color:var(--dsw-alias-border-l1,#e6e7eb); background:var(--dsw-alias-bg-layer-1,#fff); }
+      .sk-body-text { white-space:pre-wrap; max-height:240px; overflow:auto; background:var(--dsw-alias-bg-layer-2,#f7f8fa); border:1px dashed var(--dsw-alias-border-l1,#e6e7eb); border-radius:7px; padding:7px 10px; font-size:12.5px; line-height:1.55; cursor:pointer; }
+      .sk-done-row { display:flex; gap:10px; align-items:baseline; padding:7px 4px; border-bottom:1px dashed var(--dsw-alias-border-l1,#f0f1f4); font-size:12.5px; }
+      .sk-done-row .t { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:550; }
+      .sk-done-row .m { font-size:11px; color:var(--dsw-alias-label-tertiary,#9aa1ad); flex:none; }
     `;
 
     function Panel() {
-      const [items, setItems] = useState([]);
-      const [view, setView] = useState('table');
-      const [fStatus, setFStatus] = useState('');
-      const [fKind, setFKind] = useState('');
-      const [fScope, setFScope] = useState('');
-      const [visibleCount, setVisibleCount] = useState(100);
-      const sentinelRef = useRef(null);
+      const [data, setData] = useState(null);
       const [query, setQuery] = useState('');
       const [error, setError] = useState('');
       const [detail, setDetail] = useState(null);
       const [bodyEditing, setBodyEditing] = useState(false);
-      const [editing, setEditing] = useState(null);
-      const [draft, setDraft] = useState('');
-      const [sort, setSort] = useState({ key: 'time', dir: 'desc' });
-      const [groupBy, setGroupBy] = useState('scope');
-      const [expanded, setExpanded] = useState(() => new Set());
       const [overCol, setOverCol] = useState(null);
       const [toast, setToast] = useState('');
       const [busy, setBusy] = useState(false);
       const [imp, setImp] = useState(null);
       const [impBusy, setImpBusy] = useState(false);
-      const [impError, setImpError] = useState('');
       const [del, setDel] = useState(null);
-      const [drafts, setDrafts] = useState([]);
-      const [draftTick, setDraftTick] = useState(0);
-      const [draftEdit, setDraftEdit] = useState(null);
-      const [savingDraft, setSavingDraft] = useState(false);
+      const [rackOpen, setRackOpen] = useState(() => new Set());
+      const [doneOpen, setDoneOpen] = useState(false);
       const fileRef = useRef(null);
       const toastTimer = useRef(null);
 
@@ -203,35 +161,16 @@ window.__ModuleLoader__.load({
         toastTimer.current = setTimeout(() => setToast(''), 2600);
       }, []);
 
-      // 草稿箱：工作区台账里 state=draft 的那几条，中心卡就是它
-      useEffect(() => {
-        if (view !== 'drafts') return undefined;
-        let alive = true;
-        api('drafts.list')
-          .then(result => { if (alive) setDrafts(result.drafts || []); })
-          .catch(() => { if (alive) setDrafts([]); });
-        return () => { alive = false; };
-      }, [view, draftTick]);
-
-      const saveDraft = useCallback(() => {
-        if (!draftEdit || savingDraft) return;
-        setSavingDraft(true);
-        api('workspace.save', { id: draftEdit.id, title: draftEdit.title, summary: draftEdit.summary })
-          .then(() => { setSavingDraft(false); setDraftEdit(null); setDraftTick(v => v + 1); say('已保存'); })
-          .catch(error => { setSavingDraft(false); say(error.message); });
-      }, [draftEdit, savingDraft, say]);
-
       const load = useCallback(async () => {
         try {
-          const r = await api('list');
-          setItems(r.items);
+          const r = await api('board');
+          setData(r);
           setError('');
         } catch (e) { setError(e.message); }
       }, []);
 
-      useEffect(() => { load(); }, [view, load]);
+      useEffect(() => { load(); }, [load]);
 
-      // 切回窗口时刷一次：工作区那边刚写完的记录能立刻看到
       useEffect(() => {
         const onFocus = () => { load(); };
         window.addEventListener('focus', onFocus);
@@ -245,37 +184,36 @@ window.__ModuleLoader__.load({
         finally { setBusy(false); }
       }, [load, say]);
 
+      const items = data && Array.isArray(data.items) ? data.items : [];
+      const workspaces = data && Array.isArray(data.workspaces) ? data.workspaces : [];
+      const stats = data && data.stats ? data.stats : { doneToday: 0, doneTotal: 0 };
+      const doneRecent = data && Array.isArray(data.doneRecent) ? data.doneRecent : [];
+
       const visible = useMemo(() => {
         const q = query.trim().toLowerCase();
-        return items.filter(i => {
-          if (fStatus && i.status !== fStatus) return false;
-          if (fKind && i.kind !== fKind) return false;
-          if (fScope && (i.scope || '') !== fScope) return false;
-          if (!q) return true;
-          return (i.title + ' ' + (i.scope || '') + ' ' + i.id).toLowerCase().includes(q);
-        });
-      }, [items, query, fStatus, fKind, fScope]);
+        if (!q) return items;
+        return items.filter(i =>
+          (i.title + ' ' + (i.scope || '') + ' ' + i.id + ' ' + (i.body || '')).toLowerCase().includes(q));
+      }, [items, query]);
 
-      const scopeOptions = useMemo(() => {
-        const set = new Set();
-        for (const i of items) if (i.scope) set.add(i.scope);
-        return [...set].sort();
-      }, [items]);
-
-      useEffect(() => { setVisibleCount(100); }, [query, fStatus, fKind, fScope, view]);
-
-      useEffect(() => {
-        if (view !== 'table') return undefined;
-        const el = sentinelRef.current;
-        if (!el || typeof IntersectionObserver === 'undefined') return undefined;
-        const io = new IntersectionObserver(entries => {
-          if (entries.some(e => e.isIntersecting)) {
-            setVisibleCount(c => Math.min(c + 100, visible.length));
-          }
-        });
-        io.observe(el);
-        return () => io.disconnect();
-      }, [view, visible.length, visibleCount]);
+      const lanes = useMemo(() => {
+        const wsIds = new Set(workspaces.map(w => w.id));
+        const byLane = new Map();
+        for (const item of visible) {
+          const lane = item.lane && wsIds.has(item.lane) ? item.lane : '';
+          if (!byLane.has(lane)) byLane.set(lane, []);
+          byLane.get(lane).push(item);
+        }
+        const out = [];
+        for (const ws of workspaces) {
+          const list = byLane.get(ws.id);
+          if (list && list.length) out.push({ id: ws.id, title: ws.title, items: list });
+          byLane.delete(ws.id);
+        }
+        const orphan = [...byLane.values()].flat();
+        if (orphan.length) out.push({ id: '', title: '未挂工作区', items: orphan });
+        return out;
+      }, [visible, workspaces]);
 
       const openDetail = useCallback(async id => {
         setBodyEditing(false);
@@ -291,34 +229,105 @@ window.__ModuleLoader__.load({
       const create = useCallback(title => {
         const t = title.trim();
         if (!t) return;
-        run(() => api('create', {
-          title: t,
-          scope: fScope || '',
-          status: fStatus || 'backlog'
-        }), '已新建');
-      }, [run, fScope, fStatus]);
+        run(() => api('create', { title: t, status: 'todo' }), '已新建');
+      }, [run]);
 
       const setStatus = useCallback((item, status) => {
         if (item.status === status) return;
         update(item.id, item.rev, { status });
       }, [update]);
 
-      const commitTitle = useCallback((item) => {
-        const v = draft.trim();
-        setEditing(null);
-        if (v && v !== item.title) update(item.id, item.rev, { title: v });
-      }, [draft, update]);
+      const toggleRack = useCallback(laneId => setRackOpen(prev => {
+        const next = new Set(prev);
+        if (next.has(laneId)) next.delete(laneId); else next.add(laneId);
+        return next;
+      }), []);
+
+      const cardView = item => h('div', {
+        key: item.id, className: 'sk-card', draggable: true,
+        onDragStart: e => {
+          e.dataTransfer.setData('text/plain', JSON.stringify({ id: item.id, lane: item.lane }));
+        },
+        onDoubleClick: () => openDetail(item.id),
+        onClick: () => openDetail(item.id)
+      },
+        h('div', { className: 't' }, item.title),
+        item.body ? h('div', { className: 'sk-card-body', title: item.body }, displayContent(item.body)) : null,
+        h('div', { className: 'm' },
+          h('span', null, kindLabel(item.kind)),
+          item.scope ? h('span', null, item.scope) : null,
+          item.source && item.source.ref && item.source.ref.includes('/')
+            ? h('span', { className: 'sk-tag' }, item.source.ref.split('/')[1])
+            : null,
+          h('span', { style: { marginLeft: 'auto' } }, 'r' + item.rev)
+        )
+      );
+
+      const laneView = lane => {
+        const rack = lane.items.filter(i => i.status === 'backlog');
+        const rackShown = rackOpen.has(lane.id);
+        return h('div', { key: lane.id || 'orphan', className: 'sk-lane' },
+          h('div', { className: 'sk-lane-head' },
+            h('span', { className: 'sk-lane-name' }, lane.title),
+            h('span', { className: 'sk-lane-stats' },
+              FLOW_COLS.map(s => {
+                const n = lane.items.filter(i => i.status === s).length;
+                return n ? statusLabel(s) + ' ' + n : '';
+              }).filter(Boolean).join(' · '))
+          ),
+          rack.length ? h('div', { className: 'sk-rack' },
+            h('div', { className: 'sk-rack-bar', onClick: () => toggleRack(lane.id) },
+              h('span', null, rackShown ? '▾' : '▸'),
+              h('span', null, '搁架 ' + rack.length + '（低紧急度，先记不催）')
+            ),
+            rackShown ? h('div', { className: 'sk-rack-list' },
+              rack.map(item => h('div', {
+                key: item.id, className: 'sk-rack-card',
+                onClick: () => openDetail(item.id)
+              },
+                h('div', null, item.title),
+                h('div', { className: 'm' }, '拖进流转区 = 排产；双击看详情')
+              ))
+            ) : null
+          ) : null,
+          h('div', { className: 'sk-board' },
+            FLOW_COLS.map(s => {
+              const list = lane.items.filter(i => i.status === s);
+              const colKey = lane.id + ':' + s;
+              return h('div', {
+                key: s,
+                className: 'sk-col' + (overCol === colKey ? ' over' : ''),
+                onDragOver: e => { e.preventDefault(); setOverCol(colKey); },
+                onDragLeave: () => setOverCol(c => c === colKey ? null : c),
+                onDrop: e => {
+                  e.preventDefault();
+                  setOverCol(null);
+                  let payload = null;
+                  try { payload = JSON.parse(e.dataTransfer.getData('text/plain')); } catch { /* 外部拖入 */ }
+                  const item = items.find(i => i.id === (payload && payload.id));
+                  if (!item) return;
+                  if (item.lane !== lane.id) { say('卡只在自己这条道里流转'); return; }
+                  setStatus(item, s);
+                }
+              },
+                h('div', { className: 'sk-col-head' }, statusLabel(s), h('span', { style: { marginLeft: 'auto' } }, String(list.length))),
+                h('div', { className: 'sk-col-body' }, list.map(cardView))
+              );
+            })
+          )
+        );
+      };
 
       const head = h('div', { className: 'sk-head' },
         h('span', { className: 'sk-title' }, '看板'),
-        h('div', { className: 'sk-tabs' },
-          ['drafts', 'board', 'table'].map(v => h('button', {
-            key: v, className: 'sk-tab' + (view === v ? ' on' : ''),
-            onClick: () => setView(v)
-          }, v === 'drafts' ? '草稿箱' : v === 'board' ? '看板' : '表格'))
-        ),
+        h('button', {
+          className: 'sk-counter',
+          title: '完结的卡回盒不占列；点看最近回盒的',
+          onClick: () => setDoneOpen(v => !v)
+        },
+          '今日成 ', h('b', null, String(stats.doneToday)), ' · 累计 ', h('b', null, String(stats.doneTotal))),
         h('input', {
-          className: 'sk-search', placeholder: '搜索标题 / 编号 / 范围',
+          className: 'sk-search', placeholder: '搜索标题 / 正文 / 编号',
           value: query, onChange: e => setQuery(e.target.value)
         }),
         h('button', { className: 'sk-btn', onClick: () => fileRef.current && fileRef.current.click() }, '导入 xlsx'),
@@ -328,7 +337,7 @@ window.__ModuleLoader__.load({
             const file = e.target.files && e.target.files[0];
             e.target.value = '';
             if (!file) return;
-            setImpBusy(true); setImpError('');
+            setImpBusy(true);
             try {
               const buf = await file.arrayBuffer();
               const data = toBase64(buf);
@@ -344,298 +353,16 @@ window.__ModuleLoader__.load({
       const quick = h('div', { className: 'sk-quick' },
         h('span', { className: 'sk-k' }, '＋'),
         h('input', {
-          placeholder: '快加一条（回车新建）',
+          placeholder: '快加一条（回车进待办）',
           onKeyDown: e => { if (e.key === 'Enter') { create(e.currentTarget.value); e.currentTarget.value = ''; } }
         })
       );
 
-      const sortValue = (item, key) => {
-        switch (key) {
-          case 'title': return item.title || '';
-          case 'kind': return kindLabel(item.kind);
-          case 'status': return statusLabel(item.status);
-          case 'scope': return item.scope || '';
-          case 'time': return item.at || item.updatedAt || '';
-          case 'rev': return item.rev;
-          default: return item.updatedAt || '';
-        }
-      };
-      const sorted = useMemo(() => {
-        const dirMul = sort.dir === 'asc' ? 1 : -1;
-        return visible.slice().sort((a, b) => {
-          const va = sortValue(a, sort.key);
-          const vb = sortValue(b, sort.key);
-          if (typeof va === 'number' && typeof vb === 'number') return (va - vb) * dirMul;
-          return String(va).localeCompare(String(vb), 'zh-Hans-CN') * dirMul;
-        });
-      }, [visible, sort]);
-      const groups = useMemo(() => {
-        if (!groupBy) return [{ key: '', items: sorted }];
-        const label = item => (groupBy === 'scope' ? (item.scope || '未定范围')
-          : groupBy === 'status' ? statusLabel(item.status)
-            : kindLabel(item.kind));
-        const map = new Map();
-        for (const item of sorted) {
-          const key = label(item);
-          if (!map.has(key)) map.set(key, []);
-          map.get(key).push(item);
-        }
-        return [...map.entries()].map(([key, items]) => ({ key, items }));
-      }, [sorted, groupBy]);
-      const statusStats = items => STATUSES
-        .map(status => {
-          const count = items.filter(item => item.status === status.id).length;
-          return count ? status.label + ' ' + count : '';
-        })
-        .filter(Boolean)
-        .join(' · ');
-      const toggleGroup = key => setExpanded(prev => {
-        const next = new Set(prev);
-        if (next.has(key)) next.delete(key); else next.add(key);
-        return next;
-      });
-      const caret = key => h('button', {
-        type: 'button',
-        className: 'sk-caret' + (sort.key === key ? ' on' : ''),
-        title: '按这一列排序',
-        onClick: event => {
-          if (event && event.stopPropagation) event.stopPropagation();
-          setSort(current => ({ key, dir: current.key === key && current.dir === 'asc' ? 'desc' : 'asc' }));
-        }
-      }, sort.key === key ? (sort.dir === 'asc' ? '▲' : '▼') : '⇅');
-
-      let content = null;
-      if (view === 'drafts') {
-        content = h('div', { className: 'sk-drafts' },
-          drafts.length === 0
-            ? h('div', { className: 'sk-draft-empty' },
-              h('div', { className: 'sk-draft-tip' }, '工作区右上角的 ⟳ 会按这轮对话重新总结一张中心卡。'),
-              h('div', { className: 'sk-draft-empty-t' }, '还没有工作区'),
-              h('div', null, '告诉我要做什么，这段对话就会变成一个工作区——中间的卡片就是它。'))
-            : drafts.map(draft => (draftEdit && draftEdit.id === draft.id)
-              ? h('div', { key: draft.id, className: 'sk-draft-row editing' },
-                h('input', {
-                  className: 'sk-draft-in',
-                  value: draftEdit.title,
-                  placeholder: '标题',
-                  onChange: e => setDraftEdit({ ...draftEdit, title: e.target.value })
-                }),
-                h('textarea', {
-                  className: 'sk-draft-ta',
-                  value: draftEdit.summary,
-                  placeholder: '摘要：这件事是什么、做到哪一步',
-                  onChange: e => setDraftEdit({ ...draftEdit, summary: e.target.value })
-                }),
-                h('div', { className: 'sk-draft-acts' },
-                  h('button', {
-                    className: 'sk-btn primary',
-                    disabled: savingDraft,
-                    onClick: saveDraft
-                  }, savingDraft ? '保存中…' : '保存'),
-                  h('button', { className: 'sk-btn', onClick: () => setDraftEdit(null) }, '取消')
-                )
-              )
-              : h('div', {
-                key: draft.id,
-                className: 'sk-draft-row',
-                onClick: () => setDraftEdit({ id: draft.id, title: draft.title || '', summary: draft.summary || '' })
-              },
-                h('div', { className: 'sk-draft-t' }, draft.title || draft.id),
-                h('div', { className: 'sk-draft-s' }, (draft.summary || '').slice(0, 120)),
-                h('div', { className: 'sk-draft-m' },
-                  (draft.updatedAt ? new Date(draft.updatedAt).toLocaleString() : '') + ' · ' + draft.id)
-              ))
-        );
-      } else if (view === 'table') {
-        const rows = [];
-        for (const group of groups) {
-          if (groupBy) rows.push({ group });
-          if (groupBy && !expanded.has(group.key)) continue;
-          for (const item of group.items) rows.push({ item });
-        }
-        const shownRows = [];
-        let itemCount = 0;
-        for (const row of rows) {
-          if (row.item) {
-            if (itemCount >= visibleCount) break;
-            itemCount += 1;
-          }
-          shownRows.push(row);
-        }
-        content = h('div', null,
-          h('div', { className: 'sk-quick' },
-            h('span', { className: 'sk-k' }, '＋'),
-            h('input', {
-              placeholder: '快加一条（回车新建）',
-              onKeyDown: e => { if (e.key === 'Enter') { create(e.currentTarget.value); e.currentTarget.value = ''; } }
-            }),
-            h('select', {
-              className: 'sk-sel',
-              title: '分组',
-              value: groupBy,
-              onChange: e => setGroupBy(e.target.value)
-            },
-            h('option', { value: '' }, '不分组'),
-            h('option', { value: 'scope' }, '按范围'),
-            h('option', { value: 'status' }, '按状态'),
-            h('option', { value: 'kind' }, '按类型')),
-            h('span', { style: { color: 'var(--dsw-alias-label-secondary,#6b7280)', fontSize: 12, whiteSpace: 'nowrap' } },
-              '共 ' + visible.length + ' 条' + (itemCount > 0 && visible.length > itemCount ? ' · 已显示 ' + itemCount : ''))
-          ),
-          h('div', { className: 'sk-panel' },
-            h('div', { className: 'sk-row sk-th' },
-              h('span', { className: 'sk-num' }, '#'),
-              h('span', {
-                className: 'sk-name sk-sort' + (sort.key === 'title' ? ' on' : ''),
-                style: { cursor: 'pointer' },
-                onClick: () => setSort(s => ({ key: 'title', dir: s.key === 'title' && s.dir === 'asc' ? 'desc' : 'asc' }))
-              }, '标题' + (sort.key === 'title' ? (sort.dir === 'asc' ? ' ▲' : ' ▼') : '')),
-              h('span', { className: 'sk-content', style: { cursor: 'default' } }, '内容'),
-              h('span', { className: 'sk-col-k sk-hcell' },
-                caret('kind'),
-                h('select', {
-                  className: 'sk-sel', value: fKind,
-                  onChange: e => setFKind(e.target.value)
-                }, h('option', { value: '' }, '类型'), KINDS.map(k => h('option', { key: k.id, value: k.id }, k.label)))),
-              h('span', { className: 'sk-col-s sk-hcell' },
-                caret('status'),
-                h('select', {
-                  className: 'sk-sel', value: fStatus,
-                  onChange: e => setFStatus(e.target.value)
-                }, h('option', { value: '' }, '状态'), STATUSES.map(s => h('option', { key: s.id, value: s.id }, s.label)))),
-              h('span', { className: 'sk-col-sc sk-hcell' },
-                caret('scope'),
-                h('select', {
-                  className: 'sk-sel', value: fScope,
-                  onChange: e => setFScope(e.target.value)
-                }, h('option', { value: '' }, '范围'), scopeOptions.map(s => h('option', { key: s, value: s }, s)))),
-              h('span', { className: 'sk-time sk-sort' + (sort.key === 'time' ? ' on' : ''), onClick: () => setSort(s => ({ key: 'time', dir: s.key === 'time' && s.dir === 'asc' ? 'desc' : 'asc' })) },
-                '时间' + (sort.key === 'time' ? (sort.dir === 'asc' ? ' ▲' : ' ▼') : '')),
-              h('span', { className: 'sk-rev sk-sort' + (sort.key === 'rev' ? ' on' : ''), onClick: () => setSort(s => ({ key: 'rev', dir: s.key === 'rev' && s.dir === 'asc' ? 'desc' : 'asc' })) },
-                '修订' + (sort.key === 'rev' ? (sort.dir === 'asc' ? ' ▲' : ' ▼') : '')),
-              h('span', { style: { width: 112 } }, '')
-            ),
-            visible.length === 0 ? h('div', { className: 'sk-empty' }, '没有匹配的条目。跟 agent 说“记一条…”，或在上面的输入框快加。') :
-            shownRows.map((row, index) => row.group
-              ? h('div', {
-                key: 'g:' + row.group.key,
-                className: 'sk-group',
-                role: 'button',
-                tabIndex: 0,
-                onClick: () => toggleGroup(row.group.key),
-                onKeyDown: e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleGroup(row.group.key); } }
-              },
-              h('button', {
-                type: 'button',
-                className: 'sk-group-toggle',
-                title: expanded.has(row.group.key) ? '折叠' : '展开',
-                onClick: e => { e.stopPropagation(); toggleGroup(row.group.key); }
-              }, expanded.has(row.group.key) ? '▾' : '▸'),
-              h('span', { className: 'sk-group-name' }, row.group.key || '未分组'),
-              h('span', { className: 'sk-group-mid' }),
-              h('span', { className: 'sk-group-stats' }, statusStats(row.group.items)),
-              h('span', { className: 'sk-group-n' }, row.group.items.length + ' 条'))
-              : h('div', { key: row.item.id, className: 'sk-row' },
-                h('span', { className: 'sk-num' }, String(index + 1)),
-                h('div', {
-                  className: 'sk-name',
-                  onClick: () => { setEditing(row.item.id); setDraft(row.item.title); }
-                }, editing === row.item.id ? h('input', {
-                  autoFocus: true, value: draft,
-                  onChange: e => setDraft(e.target.value),
-                  onBlur: () => commitTitle(row.item),
-                  onKeyDown: e => {
-                    if (e.key === 'Enter') e.currentTarget.blur();
-                    if (e.key === 'Escape') setEditing(null);
-                  }
-                }) : row.item.title),
-                h('div', {
-                  className: 'sk-content',
-                  title: row.item.body || '',
-                  onClick: () => openDetail(row.item.id)
-                }, row.item.body ? displayContent(row.item.body) : '—'),
-                h('select', {
-                  className: 'sk-sel sk-col-k', value: row.item.kind,
-                  onChange: e => update(row.item.id, row.item.rev, { kind: e.target.value })
-                }, KINDS.map(k => h('option', { key: k.id, value: k.id }, k.label))),
-                h('select', {
-                  className: 'sk-sel sk-col-s', value: row.item.status,
-                  onChange: e => setStatus(row.item, e.target.value)
-                }, STATUSES.map(s => h('option', { key: s.id, value: s.id }, s.label))),
-                h('select', {
-                  className: 'sk-sel sk-col-sc', value: row.item.scope || '',
-                  onChange: e => update(row.item.id, row.item.rev, { scope: e.target.value })
-                }, h('option', { value: '' }, '未定'), scopeOptions.map(s => h('option', { key: s, value: s }, s))),
-                h('span', { className: 'sk-time', title: (row.item.at || row.item.updatedAt || '') }, (row.item.at || row.item.updatedAt || '').slice(0, 10)),
-                h('span', { className: 'sk-rev' }, 'r' + row.item.rev),
-                h('div', { style: { display: 'flex', gap: 4, flex: '0 0 auto' } },
-                  h('button', { className: 'sk-btn sk-detail-btn', onClick: () => openDetail(row.item.id) }, '详情'),
-                  h('button', {
-                    className: 'sk-btn sk-detail-btn danger',
-                    title: '物理删除（只在条目本身搞错了时用，删了不能恢复）',
-                    onClick: () => setDel(row.item)
-                  }, '删')
-                )
-              )),
-            h('div', { ref: sentinelRef, style: { height: 1 } }),
-            visible.length > itemCount && itemCount > 0 ? h('div', { style: { padding: 10 } },
-              h('button', { className: 'sk-btn', onClick: () => setVisibleCount(c => c + 100) },
-                '加载更多（' + itemCount + ' / ' + visible.length + '）')) : null
-          )
-        );
-      } else if (view === 'board') {
-        content = h('div', null,
-          quick,
-          h('div', { className: 'sk-board' },
-            STATUSES.map(s => {
-              const list = visible.filter(i => i.status === s.id);
-              return h('div', {
-                key: s.id,
-                className: 'sk-col' + (overCol === s.id ? ' over' : ''),
-                onDragOver: e => { e.preventDefault(); setOverCol(s.id); },
-                onDragLeave: () => setOverCol(c => c === s.id ? null : c),
-                onDrop: e => {
-                  e.preventDefault();
-                  const id = e.dataTransfer.getData('text/plain');
-                  const item = items.find(i => i.id === id);
-                  setOverCol(null);
-                  if (item) setStatus(item, s.id);
-                }
-              },
-              h('div', { className: 'sk-col-head' }, s.label, h('span', { style: { marginLeft: 'auto' } }, String(list.length))),
-              h('div', { className: 'sk-col-body' },
-                list.map(item => h('div', {
-                  key: item.id, className: 'sk-card', draggable: true,
-                  onDragStart: e => e.dataTransfer.setData('text/plain', item.id),
-                  onDoubleClick: () => openDetail(item.id)
-                },
-                h('div', { className: 't' }, item.title),
-                item.body ? h('div', { className: 'sk-card-body', title: item.body }, displayContent(item.body)) : null,
-                h('div', { className: 'm' },
-                  h('span', null, kindLabel(item.kind)),
-                  h('span', null, item.scope || '未定范围'),
-                  h('span', { style: { marginLeft: 'auto' } }, 'r' + item.rev)
-                )))
-              ));
-            })
-          )
-        );
-      } else {
-        const recent = visible.slice().sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || '')).slice(0, 30);
-        content = h('div', null,
-          quick,
-          h('div', { className: 'sk-panel' },
-            recent.length === 0 ? h('div', { className: 'sk-empty' }, '还没有条目。') :
-            recent.map(item => h('div', { key: item.id, className: 'sk-row' },
-              h('span', { style: { flex: 1, fontWeight: 550 } }, item.title),
-              h('span', { style: { color: 'var(--dsw-alias-label-secondary,#6b7280)', fontSize: 12 } },
-                statusLabel(item.status) + ' · ' + kindLabel(item.kind) + (item.scope ? ' · ' + item.scope : '')),
-              h('span', { className: 'sk-rev' }, 'r' + item.rev),
-              h('button', { className: 'sk-btn', onClick: () => openDetail(item.id) }, '查看')
-            ))
-          )
-        );
-      }
+      const scopeOptions = useMemo(() => {
+        const set = new Set();
+        for (const i of items) if (i.scope) set.add(i.scope);
+        return [...set].sort();
+      }, [items]);
 
       const drawer = detail ? h('div', { className: 'sk-drawer' },
         h('div', { className: 'sk-drawer-head' },
@@ -664,7 +391,6 @@ window.__ModuleLoader__.load({
                 key: detail.item.id + ':' + detail.item.rev + ':body',
                 rows: 4,
                 defaultValue: detail.item.body || '',
-                placeholder: '第一行结论；需要时再补「为什么」「以后」',
                 onBlur: e => {
                   const value = e.target.value.trim();
                   if (value !== (detail.item.body || '')) update(detail.item.id, detail.item.rev, { body: value });
@@ -674,22 +400,16 @@ window.__ModuleLoader__.load({
                 className: 'sk-body-text',
                 onClick: () => setBodyEditing(true)
               }, detail.item.body || '（空，点一下写点东西）')),
-          h('div', { className: 'sk-field', style: { maxWidth: 200 } },
-            h('label', null, '时间（留空 = 用最后更新时间）'),
-            h('input', {
-              type: 'date',
-              key: detail.item.id + ':' + detail.item.rev + ':at',
-              defaultValue: (detail.item.at || '').slice(0, 10),
-              onChange: e => {
-                const value = e.target.value;
-                update(detail.item.id, detail.item.rev, { at: value });
-              }
-            })),
+          detail.item.source && detail.item.source.ref ? h('div', { className: 'sk-field' },
+            h('label', null, '挂在事目上'),
+            h('div', { style: { fontSize: 12.5, color: 'var(--dsw-alias-label-secondary,#6b7280)' } }, detail.item.source.ref)
+          ) : null,
           h('div', { style: { display: 'flex', gap: 8, flexWrap: 'wrap' } },
             h('select', {
               className: 'sk-sel', value: detail.item.status,
               onChange: e => setStatus(detail.item, e.target.value)
-            }, STATUSES.map(s => h('option', { key: s.id, value: s.id }, s.label))),
+            }, STATUSES.map(s => h('option', { key: s.id, value: s.id },
+              s.id === 'done' ? '已完成（回盒出板）' : s.label))),
             h('select', {
               className: 'sk-sel', value: detail.item.kind,
               onChange: e => update(detail.item.id, detail.item.rev, { kind: e.target.value })
@@ -741,6 +461,21 @@ window.__ModuleLoader__.load({
         )
       ) : null;
 
+      const doneDialog = doneOpen ? h('div', { className: 'sk-modal', onClick: () => setDoneOpen(false) },
+        h('div', { className: 'sk-dialog', onClick: e => e.stopPropagation() },
+          h('h3', null, '回盒的卡（最近 20 张）'),
+          h('div', { className: 'hint' }, '完结即回盒，不占板面；档案全在卡链和事稿里，这事再活新卡接回原链。'),
+          doneRecent.length === 0
+            ? h('div', { className: 'hint' }, '还没有回盒的卡。')
+            : doneRecent.map(item => h('div', { key: item.id, className: 'sk-done-row' },
+              h('span', { className: 't' }, item.title),
+              h('span', { className: 'm' }, (item.scope || '') + ' · ' + dayStamp(item.updatedAt))
+            )),
+          h('div', { className: 'row' },
+            h('button', { className: 'sk-btn', onClick: () => setDoneOpen(false) }, '关闭'))
+        )
+      ) : null;
+
       const importDialog = imp ? h('div', { className: 'sk-modal' },
         h('div', { className: 'sk-dialog' },
           h('h3', null, '导入 ' + (imp.name || 'xlsx')),
@@ -753,16 +488,16 @@ window.__ModuleLoader__.load({
           imp.summary ? h('div', { className: 'hint' },
             Object.entries(imp.summary.byStatus || {}).map(([k, v]) => k + ' ' + v).join(' · ')) : null,
           h('div', { className: 'row' },
-            h('button', { className: 'sk-btn', onClick: () => { setImp(null); setImpError(''); } }, '取消'),
+            h('button', { className: 'sk-btn', onClick: () => setImp(null) }, '取消'),
             imp.summary ? h('button', {
               className: 'sk-btn primary',
               onClick: async () => {
-                setImpBusy(true); setImpError('');
+                setImpBusy(true);
                 try {
                   const r = await api('import.apply', { data: imp.data });
                   setImp(null); await load();
                   say('已导入 ' + r.imported + ' 条，跳过重复 ' + r.skipped + ' 条');
-                } catch (err) { setImpError(err.message); }
+                } catch (err) { setError(err.message); }
                 finally { setImpBusy(false); }
               }
             }, impBusy ? '导入中…' : '确认导入') : null
@@ -773,9 +508,16 @@ window.__ModuleLoader__.load({
       return h('div', { className: 'sk', style: { position: 'relative' } },
         h('style', null, CSS),
         head,
-        h('div', { className: 'sk-body' }, error ? h('div', { className: 'sk-empty', style: { color: 'var(--dsw-alias-state-error-primary,#dc2626)' } }, error) : content),
+        h('div', { className: 'sk-body' },
+          error ? h('div', { className: 'sk-empty', style: { color: 'var(--dsw-alias-state-error-primary,#dc2626)' } }, error) : null,
+          quick,
+          !data ? h('div', { className: 'sk-empty' }, '读取中…')
+            : lanes.length === 0 ? h('div', { className: 'sk-empty' }, '板上还没有活卡。聊起来，事目长出稿卡自然发出来；或在上面快加。')
+              : lanes.map(laneView)
+        ),
         importDialog,
         deleteDialog,
+        doneDialog,
         drawer,
         toast ? h('div', { className: 'sk-toast' }, toast) : null
       );
@@ -797,187 +539,51 @@ window.__ModuleLoader__.load({
       .skw-switch .knob { position:absolute; top:2px; left:2px; width:12px; height:12px; border-radius:50%; background:#fff; box-shadow:0 1px 3px rgba(16,24,40,.28); transition:left .15s; }
       .skw-switch.on { background:var(--dsw-alias-brand-primary,#2563eb); border-color:var(--dsw-alias-brand-primary,#2563eb); }
       .skw-switch.on .knob { left:16px; }
-
       .skw-box { position:relative; margin-top:6px; border:1px solid var(--dsw-alias-border-l1,#e6e7eb); border-radius:11px; background:var(--dsw-alias-bg-layer-1,#fff); overflow:hidden; display:flex; flex-direction:column; }
       .skw-box-bar { display:flex; align-items:center; gap:8px; padding:6px 10px; border-bottom:1px solid var(--dsw-alias-border-l1,#e6e7eb); }
       .skw-hint { font-size:11px; color:var(--dsw-alias-label-secondary,#6b7280); }
-      .skw-seg { display:inline-flex; border:1px solid var(--dsw-alias-border-l1,#e6e7eb); border-radius:7px; overflow:hidden; }
-      .skw-seg button { border:0; background:transparent; color:var(--dsw-alias-label-secondary,#6b7280); font:inherit; font-size:11px; padding:1px 8px; cursor:pointer; }
-      .skw-seg button + button { border-left:1px solid var(--dsw-alias-border-l1,#e6e7eb); }
-      .skw-seg button.on { background:var(--dsw-alias-brand-primary,#2563eb); color:#fff; }
       .skw-icon { border:0; background:transparent; color:var(--dsw-alias-label-secondary,#6b7280); cursor:pointer; font:inherit; font-size:12px; line-height:1; width:22px; height:22px; border-radius:6px; display:inline-flex; align-items:center; justify-content:center; flex:none; }
       .skw-icon:hover { background:var(--dsw-alias-bg-layer-2,#f3f4f6); color:var(--dsw-alias-label-primary,#17181a); }
-
-      .skw-body { position:relative; display:flex; flex-direction:column; }
-      .skw-canvas { position:relative; height:420px; }
-.skw-canvas-wrap { display:flex; flex-direction:column; gap:6px; }
-.skw-zoom { display:flex; align-items:center; gap:10px; font-size:11.5px; color:var(--dsw-alias-label-secondary,#6b7280); padding:0 4px; }
-.skw-zoom.warn { color:var(--dsw-alias-warning-primary,#b45309); }
-.skw-zoom.full { color:var(--dsw-alias-danger-primary,#b91c1c); font-weight:600; }
-.skw-bar { flex:1; height:6px; border-radius:999px; background:var(--dsw-alias-bg-layer-2,#eef0f4); overflow:hidden; }
-.skw-bar-fill { height:100%; border-radius:999px; background:var(--dsw-alias-brand-primary,#2563eb); transition:width .2s ease; }
-.skw-zoom.warn .skw-bar-fill { background:var(--dsw-alias-warning-primary,#f59e0b); }
-.skw-zoom.full .skw-bar-fill { background:var(--dsw-alias-danger-primary,#dc2626); }
-      .skw-canvas svg { position:absolute; inset:0; width:100%; height:100%; overflow:visible; }
-
-      .skw-self { position:absolute; display:flex; flex-direction:column; justify-content:center; gap:2px; padding:0 11px; background:linear-gradient(180deg,#fff,#f7f9ff); border:1px solid var(--dsw-alias-brand-primary,#2563eb); border-radius:12px; box-shadow:0 8px 24px rgba(37,99,235,.18); }
-      .skw-self-top { display:flex; align-items:center; gap:6px; width:100%; }
-      .skw-self-title { font-weight:650; font-size:12.5px; line-height:1.3; overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
-      .skw-self.focus { justify-content:center; padding-top:0; gap:2px; }
-      .skw-tip { position:absolute; z-index:6; background:var(--dsw-alias-bg-layer-1,#fff); border:1px solid var(--dsw-alias-border-l2,#d4d8e0); border-radius:10px; box-shadow:0 10px 26px rgba(16,24,40,.16); padding:9px 11px; pointer-events:none; }
-      .skw-tip-t { font-size:12.5px; font-weight:650; line-height:1.35; }
-      .skw-tip-b { margin-top:4px; font-size:11.5px; line-height:1.5; color:var(--dsw-alias-label-secondary,#4b5563); max-height:132px; overflow:hidden; white-space:pre-wrap; }
-      .skw-tip-b.empty { color:var(--dsw-alias-label-tertiary,#9aa1ad); }
-      .skw-tip-m { margin-top:6px; font-size:10.5px; color:var(--dsw-alias-label-tertiary,#9aa1ad); }
-
-      .skw-node { position:absolute; display:flex; align-items:flex-start; gap:6px; padding:5px 13px 5px 7px; background:var(--dsw-alias-bg-layer-1,#fff); border:1px solid var(--dsw-alias-border-l2,#d4d8e0); border-radius:9px; box-shadow:0 1px 3px rgba(16,24,40,.05); cursor:pointer; transition:border-color .15s, box-shadow .15s; }
-      .skw-node:hover { border-color:var(--dsw-alias-brand-primary,#2563eb); box-shadow:0 4px 14px rgba(16,24,40,.12); }
-      .skw-node.sel { border-color:var(--dsw-alias-brand-primary,#2563eb); box-shadow:0 0 0 3px rgba(37,99,235,.15), 0 6px 18px rgba(37,99,235,.16); }
-      .skw-node .tx { overflow:hidden; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; line-height:1.28; }
-      .skw-kb { width:15px; height:15px; border-radius:4px; flex:none; display:inline-flex; align-items:center; justify-content:center; font-size:9px; font-weight:700; color:#fff; margin-top:1px; }
-      .skw-dot { position:absolute; top:5px; right:5px; width:6px; height:6px; border-radius:50%; }
-      .skw-more { position:absolute; left:50%; bottom:4px; transform:translateX(-50%); font-size:11px; color:var(--dsw-alias-label-secondary,#6b7280); }
-
-      .skw-sheet { border-top:1px solid var(--dsw-alias-border-l1,#e6e7eb); padding:9px 12px 10px; max-height:260px; overflow:auto; }
-      .skw-sheet .k { font-size:10.5px; color:var(--dsw-alias-label-secondary,#6b7280); letter-spacing:.3px; }
-      .skw-sheet h3 { margin:4px 0 6px; font-size:13px; line-height:1.4; }
-      .skw-pills { display:flex; gap:6px; flex-wrap:wrap; margin-bottom:8px; }
+      .skw-body { display:flex; flex-direction:column; max-height:520px; overflow:auto; }
+      .skw-pack { padding:7px 12px; font-size:11.5px; color:var(--dsw-alias-label-secondary,#6b7280); background:var(--dsw-alias-bg-layer-2,#f7f8fa); border-bottom:1px solid var(--dsw-alias-border-l1,#e6e7eb); line-height:1.6; }
+      .skw-pack b { color:var(--dsw-alias-label-primary,#17181a); font-weight:600; }
+      .skw-pack .bad { color:var(--dsw-alias-state-error-primary,#dc2626); }
+      .skw-matter { border-bottom:1px solid var(--dsw-alias-border-l1,#e6e7eb); padding:10px 12px; }
+      .skw-m-head { display:flex; align-items:baseline; gap:8px; flex-wrap:wrap; }
+      .skw-m-id { font-family:ui-monospace,Consolas,monospace; font-size:11px; color:var(--dsw-alias-label-tertiary,#9aa1ad); }
+      .skw-m-title { font-weight:650; font-size:13px; }
       .skw-pill { display:inline-flex; align-items:center; gap:5px; padding:1px 7px; border-radius:999px; background:var(--dsw-alias-bg-layer-2,#f2f4f8); color:var(--dsw-alias-label-secondary,#6b7280); font-size:11px; }
       .skw-pill .d { width:6px; height:6px; border-radius:50%; }
-      .skw-sheet p { margin:0 0 8px; font-size:12.5px; line-height:1.6; }
-      .skw-acts { display:flex; gap:7px; flex-wrap:wrap; }
+      .skw-m-sum { margin-top:6px; font-size:12.5px; line-height:1.65; color:var(--dsw-alias-label-primary,#17181a); white-space:pre-wrap; }
+      .skw-m-task { margin-top:5px; font-size:12px; color:var(--dsw-alias-label-secondary,#4b5563); }
+      .skw-m-task b { font-weight:600; color:var(--dsw-alias-brand-primary,#2563eb); }
+      .skw-turns { margin-top:6px; font-size:11.5px; color:var(--dsw-alias-label-secondary,#6b7280); }
+      .skw-turns .t-list { margin-top:4px; padding-left:4px; display:flex; flex-direction:column; gap:3px; }
+      .skw-turns .t-row { padding-left:8px; border-left:2px solid var(--dsw-alias-border-l2,#d4d8e0); line-height:1.5; }
+      .skw-rel { display:inline-flex; align-items:center; gap:4px; font-size:10.5px; border:1px solid var(--dsw-alias-border-l1,#e6e7eb); border-radius:999px; padding:1px 7px; color:var(--dsw-alias-label-secondary,#6b7280); }
+      .skw-rel .x { cursor:pointer; color:var(--dsw-alias-label-tertiary,#9aa1ad); }
+      .skw-rel .x:hover { color:var(--dsw-alias-state-error-primary,#dc2626); }
+      .skw-acts { display:flex; gap:7px; flex-wrap:wrap; margin-top:8px; }
       .skw-b { border:1px solid var(--dsw-alias-border-l1,#e6e7eb); background:var(--dsw-alias-bg-layer-1,#fff); color:inherit; border-radius:7px; padding:3px 10px; font:inherit; font-size:12px; cursor:pointer; }
       .skw-b:hover { border-color:var(--dsw-alias-border-l2,#c9ccd3); }
       .skw-b.primary { background:var(--dsw-alias-brand-primary,#2563eb); border-color:var(--dsw-alias-brand-primary,#2563eb); color:#fff; }
-      .skw-b.danger { color:var(--dsw-alias-state-error-primary,#dc2626); }
-      .skw-edit { display:flex; flex-direction:column; gap:6px; }
-      .skw-edit input, .skw-edit select, .skw-edit textarea { border:1px solid var(--dsw-alias-border-l1,#e6e7eb); border-radius:7px; padding:5px 8px; background:var(--dsw-alias-bg-layer-1,#fff); color:inherit; font:inherit; font-size:12.5px; outline:none; width:100%; }
-      .skw-edit textarea { min-height:66px; resize:vertical; }
-
-      .skw-list { padding:6px 10px 12px; max-height:420px; overflow:auto; }
-      .skw-sect { display:flex; align-items:baseline; gap:8px; margin:8px 0 4px; padding-bottom:4px; border-bottom:1px solid var(--dsw-alias-border-l1,#e6e7eb); font-size:11px; font-weight:650; color:var(--dsw-alias-label-secondary,#6b7280); }
-.skw-draft { margin-bottom:6px; }
-.skw-draft-row { padding:6px 8px; border:1px solid var(--dsw-alias-border-l1,#e6e7eb); border-radius:8px; margin-bottom:5px; background:var(--dsw-alias-bg-layer-1,#fff); }
-.skw-draft-t { font-size:12px; font-weight:600; line-height:1.4; display:flex; gap:6px; }
-.skw-draft-n { color:var(--dsw-alias-label-tertiary,#9aa1ad); font-weight:500; }
-.skw-draft-s { margin-top:3px; font-size:11.5px; line-height:1.5; color:var(--dsw-alias-label-secondary,#4b5563); }
-.skw-draft-m { margin-top:4px; font-size:10.5px; color:var(--dsw-alias-label-tertiary,#9aa1ad); }
-      .skw-sect:first-child { margin-top:0; }
+      .skw-material { margin-top:8px; border:1px dashed var(--dsw-alias-border-l1,#e6e7eb); border-radius:8px; background:var(--dsw-alias-bg-layer-2,#f7f8fa); padding:8px 10px; max-height:280px; overflow:auto; }
+      .skw-material .blk { margin-bottom:8px; font-size:12px; line-height:1.6; white-space:pre-wrap; }
+      .skw-material .blk-h { font-family:ui-monospace,Consolas,monospace; font-size:10.5px; color:var(--dsw-alias-label-tertiary,#9aa1ad); margin-bottom:2px; }
+      .skw-linkpick { margin-top:8px; border:1px solid var(--dsw-alias-border-l1,#e6e7eb); border-radius:8px; padding:8px 10px; background:var(--dsw-alias-bg-layer-1,#fff); display:flex; flex-direction:column; gap:6px; }
+      .skw-linkpick input { border:1px solid var(--dsw-alias-border-l1,#e6e7eb); border-radius:6px; padding:5px 8px; font:inherit; font-size:12px; outline:none; }
+      .skw-cand { display:flex; gap:8px; align-items:baseline; padding:5px 7px; border-radius:6px; cursor:pointer; font-size:12px; }
+      .skw-cand:hover { background:var(--dsw-alias-bg-layer-2,#f5f7fb); }
+      .skw-cand .ws { color:var(--dsw-alias-label-tertiary,#9aa1ad); font-size:11px; flex:none; }
+      .skw-cand .t { font-weight:550; flex:none; }
+      .skw-cand .s { color:var(--dsw-alias-label-secondary,#6b7280); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+      .skw-sect { display:flex; align-items:baseline; gap:8px; margin:10px 12px 0; padding-bottom:4px; border-bottom:1px solid var(--dsw-alias-border-l1,#e6e7eb); font-size:11px; font-weight:650; color:var(--dsw-alias-label-secondary,#6b7280); }
       .skw-sect-x { margin-left:auto; font-weight:500; }
-      .skw-row { padding:5px 8px; border-radius:7px; cursor:pointer; }
-      .skw-row:hover { background:var(--dsw-alias-bg-layer-2,#f5f7fb); }
-      .skw-row.sel { background:rgba(37,99,235,.07); }
-      .skw-row-t { display:flex; align-items:baseline; gap:7px; font-weight:600; font-size:12.5px; }
-      .skw-row-s { color:var(--dsw-alias-label-secondary,#6b7280); font-size:11px; margin-top:2px; }
       .skw-empty { padding:20px 12px; text-align:center; color:var(--dsw-alias-label-secondary,#6b7280); font-size:12px; line-height:1.6; white-space:pre-line; }
-      .skw-terms { color:var(--dsw-alias-label-secondary,#6b7280); font-size:11px; border-bottom:1px dashed var(--dsw-alias-border-l1,#e6e7eb); padding-bottom:5px; margin-bottom:4px; }
-
-      .skw-actions { position:absolute; right:10px; bottom:10px; display:flex; align-items:center; gap:6px; z-index:3; }
-      .skw-act { border:1px solid var(--dsw-alias-border-l1,#e6e7eb); background:var(--dsw-alias-bg-layer-1,#fff); color:inherit; border-radius:8px; padding:4px 12px; font:inherit; font-size:12px; cursor:pointer; box-shadow:0 2px 8px rgba(16,24,40,.08); }
-      .skw-act:hover { border-color:var(--dsw-alias-border-l2,#c9ccd3); }
-      .skw-act.primary { background:var(--dsw-alias-brand-primary,#2563eb); border-color:var(--dsw-alias-brand-primary,#2563eb); color:#fff; }
-      .skw-act:disabled { opacity:.6; cursor:default; }
-      .skw-menu { position:absolute; right:0; bottom:34px; display:flex; flex-direction:column; min-width:118px; background:var(--dsw-alias-bg-overlay,#fff); border:1px solid var(--dsw-alias-border-l1,#e6e7eb); border-radius:9px; box-shadow:0 10px 26px rgba(16,24,40,.16); overflow:hidden; }
-      .skw-menu button { border:0; background:transparent; color:inherit; font:inherit; font-size:12px; text-align:left; padding:7px 12px; cursor:pointer; white-space:nowrap; }
-      .skw-menu button:hover { background:var(--dsw-alias-bg-layer-2,#f3f4f6); }
-      .skw-done { position:absolute; right:10px; bottom:10px; font-size:11.5px; color:var(--dsw-alias-label-secondary,#6b7280); }
+      .skw-arch { padding:2px 12px 8px; font-size:11.5px; color:var(--dsw-alias-label-tertiary,#9aa1ad); }
     `;
 
-    const KIND_CHAR = { task: '任', decision: '决', pitfall: '坑', design: '设', tip: '贴' };
-    const KIND_COLOR = { task: '#94a3b8', decision: '#7c3aed', pitfall: '#f97316', design: '#0ea5e9', tip: '#0d9488' };
-    const STATUS_COLOR = {
-      backlog: '#9aa1ad', todo: '#9aa1ad', in_progress: '#2563eb',
-      in_review: '#7c3aed', done: '#16a34a', blocked: '#dc2626', tip: '#0d9488'
-    };
-
-    /** 卡片大小跟着权重走：越像越显眼。 */
-    const nodeCard = w => {
-      const weight = Number.isFinite(w) ? w : 0.5;
-      return {
-        w: Math.round(88 + 58 * weight),
-        h: Math.round(34 + 24 * weight)
-      };
-    };
-    const nodeFont = w => (w > 0.72 ? 11 : w > 0.45 ? 10.5 : 10);
-
-    /**
-     * 两个坐标算位置：角度按名次均分，半径跟「不像」成正比（越强越靠里），
-     * 然后解矩形重叠。不用固定坑位，所以 12 条也能画满。
-     */
-    function placeNodes(items, W, H, centerBox) {
-      const cx = W / 2;
-      const cy = H / 2;
-      const n = items.length;
-      if (n === 0) return items;
-
-      const counts = n <= 4 ? [n] : n <= 8 ? [4, n - 4] : [4, 4, n - 8];
-      const bands = [[], [], []];
-      let at = 0;
-      counts.forEach((count, band) => {
-        for (let i = 0; i < count && at < n; i += 1, at += 1) bands[band].push(items[at]);
-      });
-
-      const maxW = Math.max(...items.map(it => it.w));
-      const maxH = Math.max(...items.map(it => it.h));
-      const rx = Math.max(60, W / 2 - maxW / 2 - 8);
-      const ry = Math.max(50, H / 2 - maxH / 2 - 6);
-      const t = [0.6, 0.85, 1.0];
-
-      bands.forEach((band, bi) => {
-        const count = band.length;
-        if (count === 0) return;
-        const phase = -Math.PI / 2 + bi * 0.42;
-        band.forEach((it, i) => {
-          const angle = phase + (i * 2 * Math.PI) / count;
-          it.x = cx + t[bi] * rx * Math.cos(angle);
-          it.y = cy + t[bi] * ry * Math.sin(angle);
-        });
-      });
-
-      const clamp = () => {
-        for (const it of items) {
-          it.x = Math.min(W - it.w / 2 - 4, Math.max(it.w / 2 + 4, it.x));
-          it.y = Math.min(H - it.h / 2 - 4, Math.max(it.h / 2 + 4, it.y));
-        }
-      };
-
-      const pushOut = (a, b) => {
-        const overlapX = (a.w + b.w) / 2 + 8 - Math.abs(b.x - a.x);
-        const overlapY = (a.h + b.h) / 2 + 8 - Math.abs(b.y - a.y);
-        if (overlapX <= 0 || overlapY <= 0) return;
-        if (overlapX < overlapY) {
-          const dir = b.x >= a.x ? 1 : -1;
-          const push = (overlapX / 2) * dir;
-          a.x -= push; b.x += push;
-        } else {
-          const dir = b.y >= a.y ? 1 : -1;
-          const push = (overlapY / 2) * dir;
-          a.y -= push; b.y += push;
-        }
-      };
-
-      for (let step = 0; step < 140; step += 1) {
-        for (let i = 0; i < items.length; i += 1) {
-          for (let j = i + 1; j < items.length; j += 1) pushOut(items[i], items[j]);
-        }
-        if (centerBox) {
-          for (const it of items) {
-            const dx = it.x - cx;
-            const dy = it.y - cy;
-            const needX = (it.w + centerBox.w) / 2 + 12;
-            const needY = (it.h + centerBox.h) / 2 + 12;
-            if (Math.abs(dx) < needX && Math.abs(dy) < needY) {
-              if (needX - Math.abs(dx) < needY - Math.abs(dy)) it.x = cx + Math.sign(dx || 1) * needX;
-              else it.y = cy + Math.sign(dy || 1) * needY;
-            }
-          }
-        }
-        clamp();
-      }
-      return items;
-    }
-
-    /** 开关只控制显不显示，不决定要不要进上下文；默认开，关过一次就记住。 */
+    /** 开关只控制显不显示；默认开，关过一次就记住。 */
     function readOpenPref() {
       try {
         const raw = window.localStorage.getItem('saibo.workspace.open');
@@ -996,7 +602,6 @@ window.__ModuleLoader__.load({
       error: '',
       loading: false,
       loadedAt: 0,
-      view: 'graph',
       note: '',
       open: true
     };
@@ -1054,43 +659,52 @@ window.__ModuleLoader__.load({
       return latest === undefined || seq >= latest;
     }
 
-    /** 没有中心卡时拿最大的一个节点顶替。 */
-    function pickCenter(nodes) {
-      if (!nodes.length) return null;
-      return nodes.slice().sort((a, b) => (b.w || 0) - (a.w || 0))[0];
+    /** 包摘要一句话：监工台最上面那条「机器刚干了什么」。 */
+    function packLine(pack) {
+      if (!pack) return '';
+      const parts = ['最近一包 · ' + (pack.time ? dayStamp(pack.time) : '')];
+      if (pack.destroyed) parts.push('收 ' + pack.destroyed + ' 条料');
+      if (pack.revised && pack.revised.length) parts.push('改 ' + pack.revised.length + ' 稿');
+      if (pack.merged && pack.merged.length) {
+        parts.push('并 ' + pack.merged.map(m => m.drop + '→' + m.keep).join('、'));
+      }
+      if (pack.splits && pack.splits.length) {
+        parts.push('拆出 ' + pack.splits.map(s => s.to).join('、'));
+      }
+      const c = pack.cards || {};
+      const cardBits = [
+        c.issued ? '发 ' + c.issued : '', c.superseded ? '换 ' + c.superseded : '', c.revised ? '改 ' + c.revised : ''
+      ].filter(Boolean).join('/');
+      if (cardBits) parts.push('卡 ' + cardBits);
+      if (pack.failed && pack.failed.length) parts.push('败 ' + pack.failed.length + ' 目');
+      return parts.join(' · ');
     }
 
-    function hhmm(iso) {
-      const d = new Date(iso);
-      if (Number.isNaN(d.getTime())) return '';
-      const p = v => String(v).padStart(2, '0');
-      return p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
-    }
-
-    /** 一轮结束时挂在动作行上面的工作区。 */
+    /** 一轮结束时挂在动作行上面的工作区——监工台。 */
     function TurnWorkspaceTail(props) {
       const sessionId = props && props.sessionId ? props.sessionId : '';
       const seq = props && Number.isFinite(props.seq) ? props.seq : NaN;
       const store = useWsStore();
       const isLatest = useLatestTurn(sessionId, seq);
 
-      const [selected, setSelected] = useState(null);
       const [refreshing, setRefreshing] = useState(false);
-      const [focusEdit, setFocusEdit] = useState(null);
-      const [hover, setHover] = useState(null);
-      const [savingFocus, setSavingFocus] = useState(false);
+      const [consolidating, setConsolidating] = useState(false);
+      const [turnsOpen, setTurnsOpen] = useState(() => new Set());
+      const [material, setMaterial] = useState(null); // {matterId, blocks}
+      const [materialBusy, setMaterialBusy] = useState('');
+      const [linkPick, setLinkPick] = useState(null); // {matterId, query, candidates, busy}
+      const [archOpen, setArchOpen] = useState(false);
+      const [titleEdit, setTitleEdit] = useState(null);
       const noteTimer = useRef(null);
-      const [size, setSize] = useState({ w: 640, h: 420 });
-      const canvasRef = useRef(null);
 
       const data = store.data;
-      // 圈上的节点就是贴士（丛目条目）；中心是工作区中心卡。
-      const nodes = (data && Array.isArray(data.tips)) ? data.tips : [];
-      const tipStats = (data && data.tipStats) ? data.tipStats : { total: nodes.length, tokens: 0, budget: 6000, ratio: 0 };
+      const matters = data && Array.isArray(data.matters) ? data.matters : [];
+      const archived = data && Array.isArray(data.archived) ? data.archived : [];
+      const tipStats = data && data.tipStats ? data.tipStats : { total: 0, tokens: 0, budget: 6000, ratio: 0 };
+      const lastPack = data && data.lastPack ? data.lastPack : null;
 
       useEffect(() => {
         if (!sessionId) return;
-        // 换了会话就立刻取一次；只改 sessionId 不取会让首轮一直空着，等到下一轮才出现
         if (wsStore.sessionId !== sessionId) {
           wsPatch({ sessionId, data: null, loadedAt: 0, error: '' });
           loadWorkspace(sessionId);
@@ -1099,293 +713,212 @@ window.__ModuleLoader__.load({
         if (!wsStore.data && !wsStore.loading) loadWorkspace(sessionId);
       }, [sessionId]);
 
-      useEffect(() => {
-        if (!store.open || store.view !== 'graph') return undefined;
-        const el = canvasRef.current;
-        if (!el) return undefined;
-        const measure = () => {
-          const rect = el.getBoundingClientRect();
-          if (rect.width < 2 || rect.height < 2) return;
-          setSize(prev => (Math.abs(prev.w - rect.width) < 2 && Math.abs(prev.h - rect.height) < 2)
-            ? prev
-            : { w: Math.round(rect.width), h: Math.round(rect.height) });
-        };
-        measure();
-        if (typeof ResizeObserver === 'undefined') return undefined;
-        const observer = new ResizeObserver(measure);
-        observer.observe(el);
-        return () => observer.disconnect();
-      }, [store.open, store.view, data]);
-
       const toggle = useCallback(() => {
         const next = !wsStore.open;
         wsPatch({ open: next });
+        saveOpenPref(next);
         if (next && (!wsStore.data || Date.now() - wsStore.loadedAt > 20000)) loadWorkspace(sessionId);
       }, [sessionId]);
 
-      const [consolidating, setConsolidating] = useState(false);
+      const flashNote = useCallback((text, ms) => {
+        wsPatch({ note: text });
+        if (noteTimer.current) clearTimeout(noteTimer.current);
+        noteTimer.current = setTimeout(() => wsPatch({ note: '' }), ms || 5000);
+      }, []);
+
       const runConsolidate = useCallback(() => {
         if (!sessionId || consolidating) return;
         setConsolidating(true);
         api('workspace.consolidate', { sessionId })
-          .then(() => wsPatch({ note: '收纳完成' }))
-          .catch(error => wsPatch({ note: '收纳没成：' + ((error && error.message) || '') }))
+          .then(result => {
+            const c = result && result.cards ? result.cards : {};
+            flashNote('收纳完：发 ' + (c.issued || 0) + ' 换 ' + (c.superseded || 0)
+              + ' 改 ' + (c.revised || 0) + ' 卡 · 销毁 ' + (result && result.destroyed || 0) + ' 贴士', 6000);
+          })
+          .catch(error => flashNote('收纳没成：' + ((error && error.message) || ''), 8000))
           .finally(() => {
             setConsolidating(false);
             loadWorkspace(sessionId);
-            if (noteTimer.current) clearTimeout(noteTimer.current);
-            noteTimer.current = setTimeout(() => wsPatch({ note: '' }), 6000);
           });
-      }, [sessionId, consolidating]);
+      }, [sessionId, consolidating, flashNote]);
 
       const refreshFocus = useCallback(() => {
         if (!sessionId) return;
         setRefreshing(true);
         api('workspace.summarize', { sessionId })
           .then(result => {
-            const slices = (result && result.slices) || 0;
-            const changed = (result && result.changed) || 0;
-            let head;
-            if (result && result.card === 'model') {
-              head = slices
-                ? '重新定锚 ' + slices + ' 片' + (changed ? '，改了 ' + changed + ' 次' : '，没变')
-                : '重新定锚';
-            } else if (result && result.card === 'cache') {
-              head = slices ? '锚没变' : '沿用上次的锚（还没攒满 ' + 10 + ' 条用户消息）';
-            } else {
-              head = '没拿到锚：' + ((result && result.reason) || '未知原因');
-            }
-            const okNote = !!(result && (result.card === 'model' || result.card === 'cache'));
             const pack = result && result.consolidated;
-            const packText = pack && Array.isArray(pack.packs) && pack.packs.length
-              ? ' · 收纳 ' + pack.packs.length + ' 包 → ' + (pack.events || 0) + ' 件事'
-                + ' / ' + (pack.entries || 0) + ' 条草案'
-              : (pack && pack.error ? ' · 收纳没成：' + pack.error : '');
-            const note = head + packText + ' · ' + hhmm(new Date().toISOString());
-            wsPatch({ note });
+            const text = pack && pack.pack
+              ? '刷新：收了一包（改 ' + ((pack.revised || []).length) + ' 稿）'
+              : pack && pack.error
+                ? '刷新：' + pack.error
+                : '刷新：没有可收的';
+            flashNote(text + ' · ' + hhmm(new Date().toISOString()), 5000);
             loadWorkspace(sessionId);
-            if (noteTimer.current) clearTimeout(noteTimer.current);
-            noteTimer.current = setTimeout(() => wsPatch({ note: '' }), okNote ? 5000 : 15000);
           })
           .catch(error => wsPatch({ error: error.message }))
           .finally(() => setRefreshing(false));
-      }, [sessionId]);
+      }, [sessionId, flashNote]);
 
+      const openMaterial = useCallback((matterId) => {
+        if (material && material.matterId === matterId) { setMaterial(null); return; }
+        setMaterialBusy(matterId);
+        api('workspace.material', { sessionId, matterId })
+          .then(result => setMaterial({ matterId, blocks: result.blocks || [] }))
+          .catch(error => flashNote('查原文失败：' + error.message))
+          .finally(() => setMaterialBusy(''));
+      }, [sessionId, material, flashNote]);
 
-      const saveFocus = useCallback(() => {
-        if (!focusEdit || savingFocus) return;
-        setSavingFocus(true);
-        api('workspace.save', { sessionId, what: focusEdit.what, content: focusEdit.content })
-          .then(() => { setSavingFocus(false); setFocusEdit(null); loadWorkspace(sessionId); wsPatch({ note: '中心卡已保存' }); })
-          .catch(error => { setSavingFocus(false); wsPatch({ note: error.message }); });
-      }, [focusEdit, savingFocus, sessionId]);
+      const openLinkPick = useCallback((matterId) => {
+        if (linkPick && linkPick.matterId === matterId) { setLinkPick(null); return; }
+        setLinkPick({ matterId, query: '', candidates: [], busy: false });
+      }, [linkPick]);
+
+      const runLinkSearch = useCallback((matterId, query) => {
+        const ws = data && data.workspace ? data.workspace.id : '';
+        setLinkPick(prev => prev && prev.matterId === matterId ? { ...prev, query, busy: true } : prev);
+        api('matters.search', { query, exclude: ws + '/' + matterId })
+          .then(result => setLinkPick(prev => prev && prev.matterId === matterId
+            ? { ...prev, candidates: result.candidates || [], busy: false } : prev))
+          .catch(() => setLinkPick(prev => prev && prev.matterId === matterId
+            ? { ...prev, candidates: [], busy: false } : prev));
+      }, [data]);
+
+      const doLink = useCallback((matterId, cand) => {
+        const ws = data && data.workspace ? data.workspace.id : '';
+        api('matters.link', {
+          workspaceId: ws, matterId,
+          otherWorkspaceId: cand.ws, otherMatterId: cand.matter
+        })
+          .then(() => { setLinkPick(null); loadWorkspace(sessionId); flashNote('关联已落：' + cand.title); })
+          .catch(error => flashNote('关联失败：' + error.message));
+      }, [data, sessionId, flashNote]);
+
+      const doUnlink = useCallback((matterId, rel) => {
+        const ws = data && data.workspace ? data.workspace.id : '';
+        api('matters.unlink', {
+          workspaceId: ws, matterId,
+          otherWorkspaceId: rel.ws, otherMatterId: rel.matter
+        })
+          .then(() => { loadWorkspace(sessionId); flashNote('关联已摘'); })
+          .catch(error => flashNote('摘关联失败：' + error.message));
+      }, [data, sessionId, flashNote]);
+
+      const saveTitle = useCallback(() => {
+        if (!titleEdit) return;
+        const what = String(titleEdit.value || '').trim();
+        setTitleEdit(null);
+        if (!what) return;
+        api('workspace.save', { sessionId, what })
+          .then(() => { loadWorkspace(sessionId); flashNote('标题已改'); })
+          .catch(error => flashNote('改标题失败：' + error.message));
+      }, [titleEdit, sessionId, flashNote]);
+
+      const toggleTurns = useCallback(matterId => setTurnsOpen(prev => {
+        const next = new Set(prev);
+        if (next.has(matterId)) next.delete(matterId); else next.add(matterId);
+        return next;
+      }), []);
 
       if (!isLatest) return null;
       if (store.error && !data) return null;
-      if (!store.open && nodes.length === 0) return null;
+      if (!store.open && matters.length === 0 && tipStats.total === 0) return null;
 
-      const focus = nodes.find(node => node.id === selected) || null;
-
-      const graph = () => {
-        const wsFocus = data && data.focus ? data.focus : null;
-        const center = wsFocus
-          ? {
-            id: wsFocus.id,
-            title: wsFocus.what || '未命名工作区',
-            what: wsFocus.what || '',
-            content: wsFocus.content || '',
-            statusLabel: '草稿',
-            status: 'draft',
-            isFocus: true,
-            updatedAt: wsFocus.updatedAt || ''
-          }
-          : pickCenter(nodes);
-        const others = center ? nodes.filter(node => node.id !== center.id) : nodes;
-        const sorted = others.slice().sort((a, b) => b.w - a.w);
-        const isFocus = !!(center && center.isFocus);
-        const centerW = isFocus
-          ? Math.min(260, Math.max(170, size.w * 0.3))
-          : Math.min(230, Math.max(150, size.w * 0.26));
-        const centerH = isFocus ? 52 : 62;
-        const items = sorted.map(node => {
-          const dim = nodeCard(node.w);
-          return { node, w: dim.w, h: dim.h, x: 0, y: 0 };
-        });
-        placeNodes(items, size.w, size.h, center ? { w: centerW, h: centerH } : null);
-        const cx = size.w / 2;
-        const cy = size.h / 2;
-
-        const pct = Math.min(100, Math.round((tipStats.ratio || 0) * 100));
-        const full = tipStats.tokens >= (tipStats.budget || 6000);
-        const warn = pct >= 80;
-        return h('div', { className: 'skw-canvas-wrap' },
-          h('div', { className: 'skw-zoom' + (full ? ' full' : warn ? ' warn' : '') },
-            h('span', null, '收纳进度 ' + tipStats.tokens + '/' + tipStats.budget + ' token · ' + tipStats.total + ' 条'),
-            h('div', { className: 'skw-bar' }, h('div', { className: 'skw-bar-fill', style: { width: pct + '%' } })),
-            h('span', null, full ? '满了，该收纳了' : warn ? pct + '%' : pct + '%')
-          ),
-          h('div', { className: 'skw-canvas', ref: canvasRef },
-          h('svg', null, center ? items.map(it => h('line', {
-            key: 'l' + it.node.id,
-            x1: cx, y1: cy, x2: it.x, y2: it.y,
-            stroke: '#cbd3e0',
-            strokeWidth: (0.7 + it.node.w * 1.3).toFixed(2),
-            strokeOpacity: (0.25 + it.node.w * 0.55).toFixed(2)
-          })) : null),
-          center ? h('div', {
-            className: 'skw-self',
-            style: { left: cx - centerW / 2, top: cy - centerH / 2, width: centerW, height: centerH },
-            onClick: () => {
-              if (isFocus) {
-                setFocusEdit({ what: center.what, content: center.content });
-                return;
-              }
-              setSelected(center.id === selected ? null : center.id);
+      const matterBlock = m => {
+        const ms = m.manuscript;
+        const turns = ms && Array.isArray(ms.turns) ? ms.turns : [];
+        const showTurns = turnsOpen.has(m.id);
+        return h('div', { key: m.id, className: 'skw-matter' },
+          h('div', { className: 'skw-m-head' },
+            h('span', { className: 'skw-m-id' }, m.id),
+            h('span', { className: 'skw-m-title' }, m.title),
+            ms && ms.status ? h('span', { className: 'skw-pill' },
+              h('span', { className: 'd', style: { background: MS_DOT[ms.status] || '#9aa1ad' } }),
+              ms.status) : null,
+            m.card ? h('span', { className: 'skw-pill' }, '卡 ' + statusLabel(m.card.status)) : null,
+            m.tips ? h('span', { className: 'skw-pill' }, '压 ' + m.tips + ' 贴') : null,
+            (m.related || []).map(rel => h('span', {
+              key: rel.ws + '/' + rel.matter, className: 'skw-rel',
+              title: '关联到「' + rel.wsTitle + '」的 ' + rel.matter + '——借鉴只读，点 ✕ 摘掉'
             },
-            onMouseEnter: () => setHover({
-              key: 'self',
-              title: center.what || center.title,
-              body: center.content,
-              meta: isFocus
-                ? '工作区草稿' + (center.updatedAt ? ' · 更新于 ' + hhmm(center.updatedAt) : '')
-                : '贴士 · ' + center.statusLabel,
-              x: cx, y: cy, w: centerW, h: centerH
-            }),
-            onMouseLeave: () => setHover(null)
-          },
-            h('div', { className: 'skw-self-top' },
-              h('span', { className: 'skw-kb', style: { background: '#2563eb' } }, isFocus ? '草' : '做'),
-              h('span', { className: 'skw-self-title' }, center.title)
-            )
+              '⇄ ' + rel.matter + '@' + rel.wsTitle.slice(0, 8),
+              h('span', { className: 'x', onClick: () => doUnlink(m.id, rel) }, '✕')))
+          ),
+          ms && ms.summary ? h('div', { className: 'skw-m-sum' }, ms.summary) : null,
+          ms && ms.task ? h('div', { className: 'skw-m-task' }, h('b', null, '任务 '), ms.task) : null,
+          turns.length ? h('div', { className: 'skw-turns' },
+            h('span', { style: { cursor: 'pointer' }, onClick: () => toggleTurns(m.id) },
+              (showTurns ? '▾ ' : '▸ ') + '拐点 ' + turns.length),
+            showTurns ? h('div', { className: 't-list' },
+              turns.map((t, i) => h('div', { key: i, className: 't-row' }, t))) : null
           ) : null,
-          items.map(it => h('div', {
-            key: it.node.id,
-            className: 'skw-node' + (selected === it.node.id ? ' sel' : ''),
-            style: {
-              left: it.x - it.w / 2, top: it.y - it.h / 2,
-              width: it.w, height: it.h,
-              borderRadius: it.node.w > 0.72 ? 10 : 8
-            },
-            onClick: () => setSelected(it.node.id === selected ? null : it.node.id),
-            onMouseEnter: () => setHover({
-              key: it.node.id,
-              title: it.node.title,
-              body: it.node.body || '',
-              meta: it.node.statusLabel + (it.node.time ? ' · ' + hhmm(it.node.time) : ''),
-              x: it.x, y: it.y, w: it.w, h: it.h
-            }),
-            onMouseLeave: () => setHover(null)
-          },
-            h('span', { className: 'skw-kb', style: { background: KIND_COLOR[it.node.kind] || '#94a3b8' } }, KIND_CHAR[it.node.kind] || '卡'),
-            h('span', { className: 'tx', style: { fontSize: nodeFont(it.node.w) } }, it.node.title),
-            h('span', { className: 'skw-dot', style: { background: STATUS_COLOR[it.node.status] || '#9aa1ad' } })
-          )),
-          hover ? (() => {
-            const tipW = Math.min(300, Math.max(220, size.w * 0.42));
-            const left = Math.max(8, Math.min(size.w - tipW - 8, hover.x - tipW / 2));
-            const above = hover.y - hover.h / 2 > 150;
-            const style = above
-              ? { left, width: tipW, top: hover.y - hover.h / 2 - 8, transform: 'translateY(-100%)' }
-              : { left, width: tipW, top: hover.y + hover.h / 2 + 8 };
-            const body = String(hover.body || '').trim();
-            return h('div', { className: 'skw-tip', style },
-              h('div', { className: 'skw-tip-t' }, hover.title),
-              body
-                ? h('div', { className: 'skw-tip-b' }, body.slice(0, 400))
-                : h('div', { className: 'skw-tip-b empty' }, '（没有正文）'),
-              hover.meta ? h('div', { className: 'skw-tip-m' }, hover.meta) : null
-            );
-          })() : null
-        )
-        );
-      };
-
-      const row = node => h('div', {
-        key: node.id,
-        className: 'skw-row' + (selected === node.id ? ' sel' : ''),
-        onClick: () => setSelected(node.id === selected ? null : node.id)
-      },
-        h('div', { className: 'skw-row-t' },
-          h('span', null, KIND_CHAR[node.kind] || '卡'),
-          h('span', { style: { flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, node.title)
-        ),
-        h('div', { className: 'skw-row-s' },
-          node.statusLabel + (node.dismissed ? ' · 叉掉 ' + node.dismissed : '')
-        )
-      );
-
-      const list = () => h('div', { className: 'skw-list' },
-        h('div', { className: 'skw-sect' },
-          h('span', null, '贴士 · 丛目'),
-          h('span', { className: 'skw-sect-x' }, nodes.length ? nodes.length + ' 条' : null)),
-        h('div', { className: 'skw-terms' },
-          '话题：' + (data && data.topic ? data.topic : '（没有命中词）')),
-        nodes.length === 0
-          ? h('div', { className: 'skw-empty' }, '还没有贴士。')
-          : nodes.map(row)
-      );
-
-      const sheet = () => {
-        if (focusEdit) {
-          return h('div', { className: 'skw-sheet' },
-            h('div', { className: 'k' }, '编辑中心卡 · 北极星'),
-            h('div', { className: 'skw-edit' },
-              h('input', {
-                value: focusEdit.what,
-                placeholder: '标题：一句话',
-                onChange: e => setFocusEdit({ ...focusEdit, what: e.target.value })
-              }),
-              h('textarea', {
-                value: focusEdit.content,
-                placeholder: '内容：一段话',
-                onChange: e => setFocusEdit({ ...focusEdit, content: e.target.value })
-              }),
-              h('div', { className: 'skw-acts' },
-                h('button', { className: 'skw-b primary', disabled: savingFocus, onClick: saveFocus }, savingFocus ? '保存中…' : '保存'),
-                h('button', { className: 'skw-b', onClick: () => setFocusEdit(null) }, '取消')
-              )
-            )
-          );
-        }
-        if (!focus) return null;
-        return h('div', { className: 'skw-sheet' },
-          h('div', { className: 'k' }, '贴士 · ' + focus.id),
-          h('h3', null, focus.title),
-          h('div', { className: 'skw-pills' },
-            h('span', { className: 'skw-pill' },
-              h('span', { className: 'd', style: { background: STATUS_COLOR[focus.status] || '#9aa1ad' } }),
-              focus.statusLabel
-            ),
-            focus.time ? h('span', { className: 'skw-pill' }, hhmm(focus.time)) : null,
-            focus.dismissed ? h('span', { className: 'skw-pill' }, '叉掉 ' + focus.dismissed) : null
-          ),
-          h('p', null, focus.body ? focus.body : '（没有正文）'),
           h('div', { className: 'skw-acts' },
-            h('span', { style: { flex: 1 } }),
-            h('button', { className: 'skw-b', onClick: () => setSelected(null) }, '收起')
-          )
+            h('button', {
+              className: 'skw-b', disabled: materialBusy === m.id,
+              onClick: () => openMaterial(m.id)
+            }, materialBusy === m.id ? '抄原文…' : (material && material.matterId === m.id ? '收起原文' : '查原文')),
+            h('button', { className: 'skw-b', onClick: () => openLinkPick(m.id) },
+              linkPick && linkPick.matterId === m.id ? '收起关联' : '关联到…'),
+            ms ? h('span', { className: 'skw-hint', style: { marginLeft: 'auto' } },
+              '稿 r' + ms.rev + (ms.time ? ' · ' + dayStamp(ms.time) : '')) : null
+          ),
+          material && material.matterId === m.id ? h('div', { className: 'skw-material' },
+            material.blocks.length === 0
+              ? h('div', { className: 'skw-hint' }, '这个目还没有挂接的原文指针。')
+              : material.blocks.map((blk, i) => h('div', { key: i, className: 'blk' },
+                h('div', { className: 'blk-h' }, 'seq ' + blk.seqLo + '~' + blk.seqHi + ' · ' + blk.sessionId.slice(0, 12)),
+                blk.text))) : null,
+          linkPick && linkPick.matterId === m.id ? h('div', { className: 'skw-linkpick' },
+            h('input', {
+              autoFocus: true, placeholder: '搜全区事稿找候选…',
+              value: linkPick.query,
+              onChange: e => runLinkSearch(m.id, e.target.value)
+            }),
+            linkPick.busy ? h('div', { className: 'skw-hint' }, '检索中…') : null,
+            !linkPick.busy && linkPick.query && linkPick.candidates.length === 0
+              ? h('div', { className: 'skw-hint' }, '没搜到沾边的目。') : null,
+            linkPick.candidates.map(cand => h('div', {
+              key: cand.ws + '/' + cand.matter, className: 'skw-cand',
+              onClick: () => doLink(m.id, cand)
+            },
+              h('span', { className: 'ws' }, cand.wsTitle.slice(0, 10)),
+              h('span', { className: 't' }, cand.matter + ' ' + cand.title),
+              h('span', { className: 's' }, cand.summary)
+            ))
+          ) : null
         );
       };
+
+      const pct = Math.min(100, Math.round((tipStats.ratio || 0) * 100));
+      const full = tipStats.tokens >= (tipStats.budget || 6000);
 
       return h('div', { className: 'skw-tail' },
         h('style', null, WS_CSS),
         h('div', { className: 'skw-box' },
           h('div', { className: 'skw-box-bar' },
-            h('span', { className: 'skw-label' }, '工作区'),
-            h('div', { className: 'skw-seg' },
-              h('button', { className: store.view === 'graph' ? 'on' : '', onClick: () => wsPatch({ view: 'graph' }) }, '图'),
-              h('button', { className: store.view === 'list' ? 'on' : '', onClick: () => wsPatch({ view: 'list' }) }, '列')
-            ),
+            h('span', { className: 'skw-label' }, '工作区 · '),
+            titleEdit ? h('input', {
+              autoFocus: true, value: titleEdit.value,
+              style: { font: 'inherit', fontSize: '12px', border: '1px solid var(--dsw-alias-brand-primary,#2563eb)', borderRadius: '5px', padding: '1px 6px', width: '220px', outline: 'none' },
+              onChange: e => setTitleEdit({ value: e.target.value }),
+              onBlur: saveTitle,
+              onKeyDown: e => { if (e.key === 'Enter') e.currentTarget.blur(); if (e.key === 'Escape') setTitleEdit(null); }
+            }) : h('span', {
+              className: 'skw-label',
+              style: { cursor: 'text', fontWeight: 600 },
+              title: '门面：点一下改这个工作区的名字',
+              onClick: () => data && data.workspace ? setTitleEdit({ value: data.workspace.title || '' }) : null
+            }, data && data.workspace && data.workspace.title ? data.workspace.title : '（未命名）'),
             h('button', {
               className: 'skw-icon',
               disabled: refreshing,
-              title: refreshing ? '模型整理中（先逐条梳理，再写卡，最后把积压的贴士全部收纳）…' : '刷新：补收历史贴士、把积压的贴士全部收成事件，再重算中心卡',
+              title: refreshing ? '整理中…' : '刷新：把积压的贴士全部收走（有多少收多少）',
               onClick: () => refreshFocus()
             }, refreshing ? '…' : '⟳'),
             h('button', {
               className: 'skw-icon',
               disabled: consolidating,
-              title: consolidating ? '正在把攒下的贴士收成事件…' : '收纳：不到 5000 也收，有多少收多少（收完这一包的贴士就销毁，内容进事件和草案）',
+              title: consolidating ? '正在收…' : '收纳：把攒下的贴士收进事稿，卡跟着流转',
               onClick: () => runConsolidate()
             }, consolidating ? '…' : '⎘'),
             h('span', { className: 'skw-grow' }),
@@ -1402,8 +935,27 @@ window.__ModuleLoader__.load({
             ? h('div', { className: 'skw-empty' }, store.error)
             : !data
               ? h('div', { className: 'skw-empty' }, '读取中…')
-              : h('div', { className: 'skw-body' }, store.view === 'graph' ? graph() : list())),
-          !store.open ? null : sheet()
+              : h('div', { className: 'skw-body' },
+                lastPack ? h('div', { className: 'skw-pack' },
+                  packLine(lastPack),
+                  lastPack.failed && lastPack.failed.length
+                    ? h('span', { className: 'bad' }, '（' + lastPack.failed.length + ' 个目没收成，贴士还在，下包重收）')
+                    : null
+                ) : null,
+                tipStats.total ? h('div', { className: 'skw-pack' },
+                  '圈里还压着 ' + tipStats.total + ' 条贴士（约 ' + tipStats.tokens + '/' + tipStats.budget + ' token' + (full ? '，满了该收了' : '）')
+                ) : null,
+                matters.length === 0 && !lastPack
+                  ? h('div', { className: 'skw-empty' }, '还没有事目。聊着天，贴士攒起来收纳之后，这里会长出「在办哪几件事、各走到哪」。')
+                  : matters.map(matterBlock),
+                archived.length ? h('div', null,
+                  h('div', { className: 'skw-sect', style: { cursor: 'pointer' }, onClick: () => setArchOpen(v => !v) },
+                    h('span', null, (archOpen ? '▾ ' : '▸ ') + '已并的目'),
+                    h('span', { className: 'skw-sect-x' }, archived.length + ' 个')),
+                  archOpen ? h('div', { className: 'skw-arch' },
+                    archived.map(m => h('div', { key: m.id }, m.id + ' ' + m.title + ' → 并入 ' + m.mergedInto))) : null
+                ) : null
+              ))
         )
       );
     }

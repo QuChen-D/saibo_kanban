@@ -5,6 +5,10 @@
  * 写能力不在 AI 手里，就不存在「它会不会去写」这个问题。
  */
 import { DEFAULT_KINDS, STATUSES, BoardError } from './core.js';
+import { readMatters, mattersOfWorkspace } from './lib/matters.js';
+import { readManuscripts, manuscriptOf } from './lib/manuscripts.js';
+import { readWorkspaces } from './lib/workspaces.js';
+import { buildIndex, searchIndex } from './lib/recall.js';
 
 const text = value => [{ type: 'text', text: value }];
 
@@ -70,7 +74,7 @@ export function createTools(store, options = {}) {
     },
     {
       name: 'board_search',
-      description: '检索看板条目：按关键词、状态、类型、范围过滤，返回紧凑列表。',
+      description: '检索看板条目：按关键词、状态、类型、范围过滤，返回紧凑列表。只查本板卡，跨对话找旧事用 board_recall。',
       parameters: {
         type: 'object',
         properties: {
@@ -107,6 +111,68 @@ export function createTools(store, options = {}) {
           total: result.total,
           truncated: result.truncated,
           items: result.items.map(publicItem)
+        };
+      })
+    },
+    {
+      name: 'board_recall',
+      description: '跨对话召回：翻所有工作区的事稿，找以前聊过的相关的事。只读，不修改数据。借鉴用——找到了可以看它的现状和拐点。',
+      parameters: {
+        type: 'object',
+        properties: {
+          query: { type: 'string', description: '想找的事，一句话或几个词' },
+          limit: { type: 'number', description: '最多返回几条，默认 5，上限 10' }
+        },
+        additionalProperties: false
+      },
+      output: {
+        schema: {
+          type: 'object',
+          properties: { hits: { type: 'array', items: { type: 'object' } } },
+          required: ['hits']
+        },
+        render: (_args, value) => text(value.hits.length === 0
+          ? '以前没聊过相关的事'
+          : value.hits.map(hit => `- ${hit.matter}@${hit.wsTitle}｜${hit.title}${hit.summary ? '｜' + hit.summary.slice(0, 80) : ''}`).join('\n'))
+      },
+      execute: wrap(async args => {
+        const dataDir = options.dataDir;
+        if (!dataDir) return { hits: [] };
+        const matterRows = readMatters(dataDir);
+        const manuscriptRows = readManuscripts(dataDir);
+        const workspaces = readWorkspaces(dataDir);
+        const wsTitle = new Map(workspaces.map(ws => [ws.id, ws.what || ws.title || ws.id]));
+        const items = new Map();
+        for (const ws of workspaces) {
+          if (ws.state === 'merged') continue;
+          for (const m of mattersOfWorkspace(matterRows, ws.id)) {
+            const key = ws.id + '/' + m.id;
+            const ms = manuscriptOf(manuscriptRows, ws.id, m.id);
+            items.set(key, {
+              id: key,
+              title: m.title,
+              body: [ms ? ms.summary : '', ...(ms ? ms.turns : [])].join('\n'),
+              updatedAt: ms ? ms.time : m.time
+            });
+          }
+        }
+        if (!items.size) return { hits: [] };
+        const index = buildIndex(items);
+        const hits = searchIndex(index, items, [{ text: args.query || '', weight: 1 }], {
+          limit: Math.min(Math.max(args.limit || 5, 1), 10), threshold: 2, minIdf: 0.3
+        });
+        return {
+          hits: hits
+            .filter(hit => hit.reason !== '低分')
+            .map(hit => {
+              const [ws, matter] = hit.item.id.split('/');
+              return {
+                ws, wsTitle: wsTitle.get(ws) || ws, matter,
+                title: hit.item.title,
+                summary: String(hit.item.body || '').slice(0, 300),
+                score: Number(hit.score.toFixed(2))
+              };
+            })
         };
       })
     }
