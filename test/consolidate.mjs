@@ -1,21 +1,21 @@
 /**
- * 收纳自测：切包、归属、长编、拐点、事件落盘、销毁、草稿。
+ * 收纳管线端到端：贴士 → 挂接台账 → 长编 → 删削 → 事稿 → 发卡 → 销毁。
+ * 模型全部用假 fetch；原文从盘上会话文件物化。
  * 运行：node test/consolidate.mjs
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import zlib from 'node:zlib';
+import { consolidateWorkspace } from '../index.js';
+import { appendWorkspace, workspaceForSession } from '../lib/workspaces.js';
+import { appendMatter, mattersOfWorkspace, readMatters } from '../lib/matters.js';
+import { appendTip, readTips } from '../lib/tips.js';
+import { readLinks } from '../lib/linklog.js';
+import { manuscriptOf, readManuscripts } from '../lib/manuscripts.js';
 import { Store } from '../store.js';
 import { normalizeKinds } from '../core.js';
-import { consolidateWorkspace } from '../index.js';
-import { appendTip, readTips, removeTips } from '../lib/tips.js';
-import {
-  appendConsolidation, buildAssignMaterial, buildSummaryMaterial, eventsToDraftEntries,
-  firstParagraph, latestDraft, parseAssign, parseConsolidation, parseSummary, planAssignments,
-  planPacks, readConsolidations
-} from '../lib/consolidate.js';
-import { appendEvent, mergeEvent, nextEventId, readEvents, timeStamp } from '../lib/events.js';
 
 const LF = String.fromCharCode(10);
 let passed = 0;
@@ -31,218 +31,7 @@ async function ok(name, fn) {
   }
 }
 
-function tmp(prefix) {
-  return fs.mkdtempSync(path.join(os.tmpdir(), 'saibo-' + prefix + '-'));
-}
-
-const weigh = text => Math.max(1, Math.ceil(String(text || '').length / 2));
-
-// ---------- 切包 ----------
-
-await ok('切包：按预算切，最后不足也成一包', () => {
-  const tips = ['a'.repeat(10), 'b'.repeat(10), 'c'.repeat(10)].map((text, i) => ({ id: 't' + i, text }));
-  const packs = planPacks(tips, 5, weigh);
-  assert.equal(packs.length, 3);
-  assert.equal(packs[0].tips.length, 1);
-  const one = planPacks(tips, 100, weigh);
-  assert.equal(one.length, 1);
-  assert.equal(one[0].tips.length, 3);
-  assert.deepEqual(planPacks([], 10, weigh), []);
-  // 单条超过预算也要单独成包，不能丢
-  const huge = planPacks([{ id: 'x', text: 'x'.repeat(100) }, { id: 'y', text: 'yy' }], 10, weigh);
-  assert.equal(huge.length, 2);
-  assert.equal(huge[0].tips[0].id, 'x');
-});
-
-// ---------- 归属表 ----------
-
-await ok('归属表：三种写法都认', () => {
-  const text = ['1 e3', '2 新：贴士池', '3 e1 新：收纳流程', '99 e1', '乱写'].join(LF);
-  const map = parseAssign(text, 3);
-  assert.equal(map.size, 3);
-  assert.deepEqual(map.get(1), { id: 'e3', newTitle: '' });
-  assert.deepEqual(map.get(2), { id: '', newTitle: '贴士池' });
-  assert.deepEqual(map.get(3), { id: 'e1', newTitle: '收纳流程' });
-  assert.equal(parseAssign('', 3).size, 0);
-});
-
-await ok('长编：新事件连续编号，同名只建一件，组内按时间排', () => {
-  const tips = [
-    { id: 'a', text: '第二件事先说', time: '2026-12-05T10:00:00.000Z' },
-    { id: 'b', text: '先发生的', time: '2026-12-03T10:00:00.000Z' },
-    { id: 'c', text: '另一件', time: '2026-12-04T10:00:00.000Z' },
-  ];
-  const assign = new Map([
-    [1, { id: '', newTitle: '同一件' }],
-    [2, { id: '', newTitle: '同一件' }],
-    [3, { id: '', newTitle: '另一件' }],
-  ]);
-  const out = planAssignments(assign, tips, [], null);
-  assert.equal(out.created.length, 2, '同名只建一件');
-  assert.deepEqual(out.created.map(c => c.id), ['e1', 'e2']);
-  const first = out.long.find(item => item.title === '同一件');
-  assert.equal(first.tips.length, 2);
-  assert.equal(first.tips[0].id, 'b', '组内先发生的在前');
-  assert.equal(first.tips[1].id, 'a');
-});
-
-await ok('长编：已有事件照用，号从最大的往后发', () => {
-  const existing = [{ id: 'e7', title: '老事件' }];
-  const tips = [
-    { id: 'a', text: '归老事件', time: '2026-12-05T10:00:00.000Z' },
-    { id: 'b', text: '新的一件事', time: '2026-12-06T10:00:00.000Z' },
-  ];
-  const assign = new Map([
-    [1, { id: 'e7', newTitle: '' }],
-    [2, { id: '', newTitle: '新事' }],
-  ]);
-  const out = planAssignments(assign, tips, existing, null);
-  assert.equal(out.created[0].id, 'e8');
-  assert.equal(out.long.find(item => item.id === 'e7').tips.length, 1);
-  assert.equal(nextEventId(existing), 'e8');
-});
-
-await ok('归属材料：给时间，不给摘要', () => {
-  const material = buildAssignMaterial(
-    [{ id: 'e1', title: '老事', summary: '这段摘要不该出现' }],
-    [{ id: 't1', text: '一句话', time: '2026-12-05T10:00:00.000Z' }]
-  );
-  assert.ok(material.includes('e1 老事'));
-  assert.ok(!material.includes('这段摘要不该出现'), '聚合这一步不需要摘要');
-  assert.ok(/\d\d-\d\d \d\d:\d\d/.test(material), '贴士要带时间');
-});
-
-await ok('归属材料：带上中心卡（纲），归事才有边界', () => {
-  const material = buildAssignMaterial(
-    [],
-    [{ id: 't1', text: '一句话', time: '2026-12-05T10:00:00.000Z' }],
-    { what: '做一个看板插件', content: '面向 harness 社区，开源' }
-  );
-  assert.ok(material.includes('【这个工作区在做什么】'));
-  assert.ok(material.includes('做一个看板插件'));
-  assert.ok(material.includes('面向 harness 社区'));
-  // 没给中心卡时不该凭空造一段
-  const bare = buildAssignMaterial([], []);
-  assert.ok(!bare.includes('【这个工作区在做什么】'));
-});
-
-// ---------- 拐点与摘要 ----------
-
-await ok('拐点：带时间，无拐点的不硬凑', () => {
-  const text = [
-    '## e1',
-    '摘要：现在走 A 这条路',
-    '新拐点：',
-    '- [12-05 10:00] 原来走 B，因为踩了坑改成 A',
-    '## e2',
-    '摘要：一直在走 C',
-    '新拐点：无',
-  ].join(LF);
-  const map = parseSummary(text);
-  assert.equal(map.get('e1').summary, '现在走 A 这条路');
-  assert.equal(map.get('e1').turns.length, 1);
-  assert.equal(map.get('e1').turns[0].when, '12-05 10:00');
-  assert.ok(map.get('e1').turns[0].text.startsWith('原来走 B'));
-  assert.equal(map.get('e2').turns.length, 0);
-});
-
-await ok('拐点材料：已有拐点原样摆出来，只让模型输出新增的', () => {
-  const material = buildSummaryMaterial(
-    [{ id: 'e1', title: '老事', summary: '现状', turns: [{ when: '12-01 09:00', text: '旧的拐点' }] }],
-    [{ id: 'e1', title: '老事', tips: [{ when: '12-05 10:00', text: '新的材料' }] }]
-  );
-  assert.ok(material.includes('旧的拐点'));
-  assert.ok(material.includes('新的材料'));
-  assert.equal((material.match(/新的材料/g) || []).length, 1);
-});
-
-await ok('草稿：有拐点的才成条', () => {
-  const entries = eventsToDraftEntries([
-    { id: 'e1', title: '拐过弯的', summary: '现状一', turns: [{ when: '12-05 10:00', text: '拐点一' }] },
-    { id: 'e2', title: '一直没变的', summary: '现状二', turns: [] },
-  ]);
-  assert.equal(entries.length, 1);
-  assert.equal(entries[0].title, '拐过弯的');
-  assert.ok(entries[0].detail.includes('拐点一'));
-  assert.ok(entries[0].detail.includes('12-05 10:00'));
-});
-
-// ---------- 事件台账 ----------
-
-await ok('事件：取最后一条版本，按建立序排', () => {
-  const dir = tmp('events');
-  appendEvent(dir, { workspaceId: 'w1', id: 'e1', order: 1, title: '第一件', summary: '初版', turns: [], rev: 1 });
-  appendEvent(dir, { workspaceId: 'w1', id: 'e1', order: 1, title: '第一件', summary: '改过', turns: [], rev: 2 });
-  appendEvent(dir, { workspaceId: 'w1', id: 'e2', order: 2, title: '第二件', summary: '另一件', turns: [], rev: 1 });
-  appendEvent(dir, { workspaceId: 'w2', id: 'e1', order: 1, title: '别人的', summary: '', turns: [], rev: 1 });
-  const mine = readEvents(dir, 'w1');
-  assert.equal(mine.length, 2);
-  assert.equal(mine[0].summary, '改过', '同一 id 取最新版本');
-  assert.equal(mine[1].id, 'e2');
-  assert.equal(readEvents(dir, 'w2').length, 1);
-  assert.deepEqual(readEvents(dir, 'w9'), []);
-});
-
-await ok('事件：接拐点，旧的按原样留着', () => {
-  const current = { id: 'e1', order: 1, title: '老事', summary: '旧摘要', turns: [{ when: '12-01 09:00', text: '拐点一' }], rev: 3 };
-  const merged = mergeEvent(current, {
-    id: 'e1',
-    summary: '新摘要',
-    turns: [
-      { when: '12-01 09:00', text: '拐点一' },
-      { when: '12-05 10:00', text: '拐点二' },
-    ],
-  });
-  assert.equal(merged.turns.length, 2, '同一条不重复接');
-  assert.equal(merged.turns[0].text, '拐点一');
-  assert.equal(merged.summary, '新摘要');
-  assert.equal(merged.rev, 4);
-  assert.equal(merged.order, 1, '身份不变');
-});
-
-await ok('断代：换朝之后只读当前这一代，旧朝不串过来', () => {
-  const dir = tmp('epoch');
-  appendEvent(dir, { workspaceId: 'w1', epoch: 1, id: 'e1', order: 1, title: '旧朝第一件', summary: '旧', turns: [], rev: 1 });
-  appendEvent(dir, { workspaceId: 'w1', epoch: 2, id: 'e1', order: 1, title: '新朝第一件', summary: '新', turns: [], rev: 1 });
-  appendEvent(dir, { workspaceId: 'w1', epoch: 2, id: 'e2', order: 2, title: '新朝第二件', summary: '新二', turns: [], rev: 1 });
-
-  const current = readEvents(dir, 'w1', { epoch: 2 });
-  assert.equal(current.length, 2, '只读新朝');
-  assert.deepEqual(current.map(e => e.title), ['新朝第一件', '新朝第二件']);
-
-  const old = readEvents(dir, 'w1', { epoch: 1 });
-  assert.equal(old.length, 1);
-  assert.equal(old[0].title, '旧朝第一件');
-
-  const all = readEvents(dir, 'w1');
-  assert.equal(all.length, 3, '两代同名 id 不能被当成同一条');
-});
-
-await ok('时间戳：ISO 转 MM-DD HH:MM，坏的给空', () => {
-  assert.match(timeStamp('2026-12-05T10:00:00.000Z'), /^\d\d-\d\d \d\d:\d\d$/);
-  assert.equal(timeStamp(''), '');
-  assert.equal(timeStamp('不是时间'), '');
-});
-
-// ---------- 销毁 ----------
-
-await ok('销毁：只删点名的，剩下的不动', () => {
-  const dir = tmp('remove');
-  appendTip(dir, { id: 't1', text: '第一条', workspaceId: 'w1' });
-  appendTip(dir, { id: 't2', text: '第二条', workspaceId: 'w1' });
-  appendTip(dir, { id: 't3', text: '第三条', workspaceId: 'w2' });
-  const killed = removeTips(dir, ['t1', 't3']);
-  assert.equal(killed, 2);
-  const left = readTips(dir);
-  assert.equal(left.length, 1);
-  assert.equal(left[0].id, 't2');
-  assert.equal(removeTips(dir, []), 0);
-  assert.equal(removeTips(dir, ['没有这条']), 0);
-});
-
-// ---------- 端到端 ----------
-
-function stubSequence(replies) {
+function stubFetch(replies) {
   const original = globalThis.fetch;
   let index = 0;
   globalThis.fetch = async () => {
@@ -251,133 +40,185 @@ function stubSequence(replies) {
     return {
       ok: true, status: 200,
       text: async () => JSON.stringify({
-        choices: [{ message: { content: reply }, finish_reason: 'stop' }],
-        usage: { prompt_tokens: 10, completion_tokens: 5 }
+        choices: [{ message: { content: reply }, finish_reason: 'stop' }]
       })
     };
   };
-  return { restore: () => { globalThis.fetch = original; }, calls: () => index };
+  return { restore: () => { globalThis.fetch = original; } };
 }
 
-function fakeCtx(messages) {
-  const list = messages || [{ role: 'user', content: [{ type: 'text', text: '我们做一个看板插件' }] }];
-  return {
-    effect: fn => fn(),
-    on: () => () => {},
-    tools: { register: () => () => {} },
-    webServer: { register: () => () => {} },
-    get(name) {
-      if (name === 'sessions') return { get: id => ({ id, deriveMessages: () => list }) };
-      if (name === 'credentials') return { resolve: async () => ({ value: 'sk-test' }) };
-      return null;
-    }
-  };
+/** 假宿主：credentials 给 key，sessions 用不上（收纳靠工作区认领）。 */
+const ctx = {
+  get(name) {
+    if (name === 'credentials') return { resolve: async () => ({ value: 'sk-test' }) };
+    return null;
+  }
+};
+
+/**
+ * 搭一个工作区：tmpdir/data 是数据目录，tmpdir/sessions/g1/s1/ 是会话文件。
+ * 会话内容按行号(seq)摆好，贴士的 src 指针往里指。
+ */
+function mk(messages) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'saibo-kanban-con-'));
+  const dataDir = path.join(root, 'data');
+  fs.mkdirSync(dataDir, { recursive: true });
+  const store = new Store({ dataDir, kinds: normalizeKinds(['task', 'decision', 'pitfall', 'design']) }).load();
+  // 会话文件：单帧 zstd，跟真盘一个格式
+  const lines = messages.map((m, i) => JSON.stringify({
+    seq: i + 1,
+    type: m.role === 'user' ? 'user/message' : 'assistant/message',
+    data: { message: { content: [{ type: 'text', text: m.text }] } }
+  })).join(LF);
+  const sdir = path.join(root, 'sessions', 'g1', 's1');
+  fs.mkdirSync(sdir, { recursive: true });
+  fs.writeFileSync(path.join(sdir, 'session.v4.jsonl.zstd'), zlib.zstdCompressSync(lines));
+  const now = new Date().toISOString();
+  appendWorkspace(dataDir, {
+    v: 1, id: 'w-x', title: 'x', what: 'x', state: 'draft',
+    sessions: ['s1'], rev: 1, createdAt: now, updatedAt: now
+  });
+  return { root, dataDir, store, ws: workspaceForSession(dataDir, 's1') };
 }
 
-const ASSIGN_REPLY = ['1 新：贴士池与归属', '2 新：收纳流程', '3 新：贴士池与归属'].join(LF);
-const SUMMARY_REPLY = [
-  '## e1',
-  '摘要：贴士归属草稿，草稿归属对话',
-  '新拐点：',
-  '- [12-05 10:00] 原来贴士无主，后来改成归属草稿——因为要能按对话收口',
-  '## e2',
-  '摘要：收纳只出草案，人确认才入看板',
-  '新拐点：无',
-].join(LF);
+const seedMessages = [
+  { role: 'user', text: '做个看板插件' },
+  { role: 'assistant', text: '先立事目再收料' },
+  { role: 'user', text: '收纳怎么走' },
+  { role: 'assistant', text: '逐目一调，别整包' }
+];
 
-await ok('端到端：事件落盘、有拐点的成草案、贴士销毁、看板库不动', async () => {
-  const dir = tmp('e2e');
-  const store = new Store({ dataDir: dir, kinds: normalizeKinds(['task', 'decision', 'pitfall', 'design']) }).load();
-  const ctx = fakeCtx();
-  const { workspaceView } = await import('../index.js');
-  const view = workspaceView(ctx, store, new Map(), { sessionId: 's1' }, {});
-  const wsId = view.focus.id;
-  appendTip(dir, { text: '贴士要归属草稿', workspaceId: wsId, time: '2026-12-05T02:00:00.000Z', source: { sessionId: 's1' } });
-  appendTip(dir, { text: '收纳只出草案', workspaceId: wsId, time: '2026-12-05T02:01:00.000Z', source: { sessionId: 's1' } });
-  appendTip(dir, { text: '贴士池先记后收', workspaceId: wsId, time: '2026-12-05T02:02:00.000Z', source: { sessionId: 's1' } });
-  const boardBefore = store.items.size;
-
-  const stub = stubSequence([ASSIGN_REPLY, SUMMARY_REPLY]);
+await ok('全流程：贴士进长编 → 事稿落盘 → 挂接行落盘 → 卡发出 → 贴士销毁', async () => {
+  const { dataDir, store, ws } = mk(seedMessages);
+  appendMatter(dataDir, { workspaceId: ws.id, title: '收纳管线' });
+  appendTip(dataDir, {
+    text: '定了逐目一调', mu: 'e1', workspaceId: ws.id,
+    source: { sessionId: 's1', seqLo: 2, seqHi: 3 }
+  });
+  appendTip(dataDir, {
+    text: '辅助判断不并发', mu: 'e1', workspaceId: ws.id,
+    source: { sessionId: 's1', seqLo: 3, seqHi: 4 }
+  });
+  const stub = stubFetch(['现状：定了走逐目一调\n任务：写删削调用\n状态：在推进']);
   try {
     const out = await consolidateWorkspace(ctx, store, { sessionId: 's1' }, {});
-    assert.ok(out.ok);
-    assert.equal(out.packs.length, 1, '三条贴士一包就够');
-    assert.equal(out.packs[0].assigned, 3, '一条都不能漏');
-    assert.equal(out.events, 2, '两件事');
-
-    const events = readEvents(dir, wsId);
-    assert.equal(events.length, 2);
-    const first = events.find(event => event.id === 'e1');
-    assert.equal(first.turns.length, 1);
-    assert.equal(first.turns[0].when, '12-05 10:00');
-    assert.ok(first.summary.includes('归属草稿'));
-
-    assert.equal(out.entries, 1, '只有拐过弯的那件事成草案');
-    const draft = latestDraft(dir, wsId);
-    assert.ok(draft);
-    assert.equal(draft.entries[0].title, '贴士池与归属');
-
-    assert.equal(readTips(dir).length, 0, '收完这一包的贴士要销毁');
-    assert.equal(out.removed, 3);
-    assert.equal(store.items.size, boardBefore, '看板库不能被动');
-    assert.equal(stub.calls(), 2, '一包两次调用：聚合 + 总结');
-  } finally {
-    stub.restore();
-  }
+    assert.equal(out.revised.join(','), 'e1', 'e1 要收进稿，实际 ' + JSON.stringify(out));
+    const ms = manuscriptOf(readManuscripts(dataDir), ws.id, 'e1');
+    assert.ok(ms, '事稿要落盘');
+    assert.equal(ms.summary, '定了走逐目一调');
+    assert.equal(ms.task, '写删削调用');
+    assert.equal(ms.status, '在推进');
+    assert.ok(ms.pack, '要带包戳');
+    assert.equal(readLinks(dataDir).length, 2, '两条贴士各落一行挂接');
+    assert.equal(readTips(dataDir).length, 0, '进了长编的贴士销毁');
+    assert.equal(out.destroyed, 2);
+    assert.equal(out.cards.issued, 1, '有稿就该发卡');
+    const card = [...store.items.values()].find(i => i.source && i.source.ref === ws.id + '/e1');
+    assert.ok(card, '卡要挂在事目上');
+    assert.equal(card.status, 'in_progress', '料说在推进，卡就在进行中');
+    assert.equal(card.body, '写删削调用');
+  } finally { stub.restore(); }
 });
 
-await ok('端到端：模型没回话时，贴士一条都不删', async () => {
-  const dir = tmp('e2e-fail');
-  const store = new Store({ dataDir: dir, kinds: normalizeKinds(['task']) }).load();
-  const ctx = fakeCtx();
-  const { workspaceView } = await import('../index.js');
-  const view = workspaceView(ctx, store, new Map(), { sessionId: 's2' }, {});
-  appendTip(dir, { text: '留着的贴士', workspaceId: view.focus.id, time: '2026-12-05T02:00:00.000Z', source: { sessionId: 's2' } });
-  const stub = stubSequence(['']);
+await ok('模型回话解析不出：贴士一条不删，下包重收', async () => {
+  const { dataDir, store, ws } = mk(seedMessages);
+  appendMatter(dataDir, { workspaceId: ws.id, title: '收纳管线' });
+  appendTip(dataDir, {
+    text: '定了逐目一调', mu: 'e1', workspaceId: ws.id,
+    source: { sessionId: 's1', seqLo: 2, seqHi: 3 }
+  });
+  const stub = stubFetch(['我看不懂你在说什么，没有任何格式。'.repeat(3)]);
   try {
-    await assert.rejects(() => consolidateWorkspace(ctx, store, { sessionId: 's2' }, {}));
-    assert.equal(readTips(dir).length, 1, '失败时不能销毁');
-    assert.deepEqual(readEvents(dir, view.focus.id), []);
-  } finally {
-    stub.restore();
-  }
+    const out = await consolidateWorkspace(ctx, store, { sessionId: 's1' }, {});
+    assert.equal(out.revised.length, 0);
+    assert.equal(out.failed.length, 1, '要交代哪个目坏了');
+    assert.equal(readTips(dataDir).length, 1, '失败的贴士不许删');
+    assert.equal(readLinks(dataDir).length, 0, '没成的目不落挂接行');
+    assert.equal(readManuscripts(dataDir).length, 0);
+  } finally { stub.restore(); }
 });
 
-await ok('没有贴士时不硬跑模型', async () => {
-  const dir = tmp('empty');
-  const store = new Store({ dataDir: dir, kinds: normalizeKinds(['task']) }).load();
-  const ctx = fakeCtx();
-  let called = false;
-  const original = globalThis.fetch;
-  globalThis.fetch = async () => { called = true; return { ok: true, text: async () => '{}' }; };
+await ok('拆目：被指认的 seq 段分去新目，两股线各写各的稿', async () => {
+  const { dataDir, store, ws } = mk(seedMessages);
+  appendMatter(dataDir, { workspaceId: ws.id, title: '三国走向' });
+  appendTip(dataDir, {
+    text: '华佗死，曹操没了救', mu: 'e1', workspaceId: ws.id,
+    source: { sessionId: 's1', seqLo: 1, seqHi: 2 }
+  });
+  appendTip(dataDir, {
+    text: '麻沸散跟着失传', mu: 'e1', workspaceId: ws.id,
+    source: { sessionId: 's1', seqLo: 3, seqHi: 4 }
+  });
+  const stub = stubFetch([
+    '现状：这目里其实是两股线\n拆目：中医外科失传｜3-4',
+    '现状：麻沸散没了，外科断代\n任务：记到失传线\n状态：搁置'
+  ]);
   try {
-    await assert.rejects(() => consolidateWorkspace(ctx, store, { sessionId: 's9' }, {}), /贴士/);
-    assert.equal(called, false, '没贴士就不该调模型');
-  } finally {
-    globalThis.fetch = original;
-  }
+    const out = await consolidateWorkspace(ctx, store, { sessionId: 's1' }, {});
+    assert.equal(out.splits.length, 1, '要拆出一股线');
+    const catalog = mattersOfWorkspace(readMatters(dataDir), ws.id);
+    assert.equal(catalog.length, 2, '台账里要多一个目');
+    const manuscripts = readManuscripts(dataDir);
+    assert.equal(manuscripts.length, 2, '两股线各有一卷稿');
+    const links = readLinks(dataDir);
+    const splitLinks = links.filter(l => l.matterId === out.splits[0].to);
+    assert.equal(splitLinks.length, 1, '分出去的料挂到新目');
+    assert.equal(readTips(dataDir).length, 0, '两股线的贴士都销');
+  } finally { stub.restore(); }
 });
 
-// ---------- 老格式还得能读 ----------
+await ok('拐点换卡：方向变了旧卡收回，新卡接在同一根链上', async () => {
+  const { dataDir, store, ws } = mk(seedMessages);
+  appendMatter(dataDir, { workspaceId: ws.id, title: '收纳管线' });
+  appendTip(dataDir, {
+    text: '不用anchorRev了，改epoch', mu: 'e1', workspaceId: ws.id,
+    source: { sessionId: 's1', seqLo: 2, seqHi: 3 }
+  });
+  store.record({
+    title: '收纳管线', kind: 'task', status: 'in_progress',
+    scope: '收纳管线', body: '走anchorRev方案',
+    source: { type: 'matter', ref: ws.id + '/e1' }
+  }, { by: 'ai' });
+  const stub = stubFetch([
+    '现状：改走epoch断代\n任务：写epoch断代\n状态：在推进\n拐点：原来用anchorRev挂版本 → 后来改用epoch断代，因为挂版本只是视图层处理'
+  ]);
+  try {
+    const out = await consolidateWorkspace(ctx, store, { sessionId: 's1' }, {});
+    assert.equal(out.cards.superseded, 1, '有拐点就得换卡');
+    const old = [...store.items.values()].find(i => i.supersededBy);
+    assert.ok(old, '旧卡要被标记取代');
+    const fresh = store.get(old.supersededBy);
+    assert.equal(fresh.body, '写epoch断代', '新卡正文是新任务段');
+    assert.equal(fresh.status, 'in_progress');
+    assert.equal(fresh.source.ref, ws.id + '/e1', '新卡还挂在这个目上——链没断');
+  } finally { stub.restore(); }
+});
 
-await ok('老草稿格式照样解析，第一段照样截断', () => {
-  const sample = ['## 做贴士池', '', '贴士要归属草稿。', '', '详细补充：', '- append-only', '状态：进行中'].join(LF);
-  const entries = parseConsolidation(sample);
-  assert.equal(entries.length, 1);
-  assert.ok(!entries[0].summary.includes('append-only'));
-  assert.equal(entries[0].status, 'in_progress');
-  assert.equal(firstParagraph('第一段' + LF + LF + '第二段'), '第一段');
-  const dir = tmp('draft');
-  const one = appendConsolidation(dir, { workspaceId: 'w1', sessionId: 's1', entries: [{ title: 'A' }] });
-  const two = appendConsolidation(dir, { workspaceId: 'w1', sessionId: 's1', entries: [{ title: 'B' }] });
-  assert.equal(readConsolidations(dir).length, 2);
-  assert.equal(latestDraft(dir, 'w1').id, two.id);
-  assert.ok(one.id !== two.id);
+await ok('并目：叫法不同的两个目并成一个，贴士改签', async () => {
+  const { dataDir, store, ws } = mk(seedMessages);
+  appendMatter(dataDir, { workspaceId: ws.id, title: '收纳管线重构' });
+  appendMatter(dataDir, { workspaceId: ws.id, title: '收纳管线' });
+  appendTip(dataDir, {
+    text: '定了逐目一调', mu: 'e2', workspaceId: ws.id,
+    source: { sessionId: 's1', seqLo: 2, seqHi: 3 }
+  });
+  const stub = stubFetch([
+    'e1|e2',
+    '现状：定了走逐目一调\n任务：写删削\n状态：在推进'
+  ]);
+  try {
+    const out = await consolidateWorkspace(ctx, store, { sessionId: 's1' }, {});
+    assert.deepEqual(out.merged, [{ keep: 'e1', drop: 'e2' }]);
+    const live = mattersOfWorkspace(readMatters(dataDir), ws.id);
+    assert.equal(live.length, 1, '活目表只剩一个');
+    const ms = manuscriptOf(readManuscripts(dataDir), ws.id, 'e1');
+    assert.ok(ms, '稿要落在并后的目上');
+    assert.equal(readLinks(dataDir)[0].matterId, 'e1', '挂接行归到并后的目');
+  } finally { stub.restore(); }
 });
 
 if (failures.length) {
   console.error(LF + failures.length + ' 项失败');
-  for (const failure of failures) console.error('  ' + failure.name + ': ' + (failure.error && failure.error.stack || failure.error));
   process.exit(1);
 }
 console.log(LF + '全部通过：' + passed + ' 项');

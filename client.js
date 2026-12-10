@@ -190,12 +190,6 @@ window.__ModuleLoader__.load({
       const [impBusy, setImpBusy] = useState(false);
       const [impError, setImpError] = useState('');
       const [del, setDel] = useState(null);
-      const [docs, setDocs] = useState([]);
-      const [docSel, setDocSel] = useState('');
-      const [docBody, setDocBody] = useState('');
-      const [docDirty, setDocDirty] = useState(false);
-      const [docBusy, setDocBusy] = useState(false);
-      const [docTick, setDocTick] = useState(0);
       const [drafts, setDrafts] = useState([]);
       const [draftTick, setDraftTick] = useState(0);
       const [draftEdit, setDraftEdit] = useState(null);
@@ -219,34 +213,6 @@ window.__ModuleLoader__.load({
         return () => { alive = false; };
       }, [view, draftTick]);
 
-      useEffect(() => {
-        if (view !== 'docs') return undefined;
-        let alive = true;
-        api('docs.list')
-          .then(result => { if (alive) setDocs((result.docs || []).filter(doc => (doc.state || 'shelved') !== 'draft')); })
-          .catch(() => { if (alive) setDocs([]); });
-        return () => { alive = false; };
-      }, [view, docTick]);
-
-      const openDoc = useCallback(id => {
-        api('docs.get', { id })
-          .then(doc => {
-            setDocSel(id);
-            setDocBody(doc.body || '');
-            setDocDirty(false);
-          })
-          .catch(error => say(error.message));
-      }, [say]);
-
-      const saveDoc = useCallback(() => {
-        if (!docSel || docBusy) return;
-        setDocBusy(true);
-        api('docs.save', { id: docSel, body: docBody })
-          .then(() => { setDocDirty(false); setDocTick(v => v + 1); say('已保存'); })
-          .catch(error => say(error.message))
-          .finally(() => setDocBusy(false));
-      }, [docSel, docBody, docBusy, say]);
-
       const saveDraft = useCallback(() => {
         if (!draftEdit || savingDraft) return;
         setSavingDraft(true);
@@ -254,13 +220,6 @@ window.__ModuleLoader__.load({
           .then(() => { setSavingDraft(false); setDraftEdit(null); setDraftTick(v => v + 1); say('已保存'); })
           .catch(error => { setSavingDraft(false); say(error.message); });
       }, [draftEdit, savingDraft, say]);
-
-      const openDraftDoc = useCallback(docId => {
-        if (!docId) return;
-        setView('docs');
-        setDocTick(v => v + 1);
-        setTimeout(() => openDoc(docId), 60);
-      }, [openDoc]);
 
       const load = useCallback(async () => {
         try {
@@ -270,7 +229,7 @@ window.__ModuleLoader__.load({
         } catch (e) { setError(e.message); }
       }, []);
 
-      useEffect(() => { if (view !== 'docs') load(); }, [view, load]);
+      useEffect(() => { load(); }, [view, load]);
 
       // 切回窗口时刷一次：工作区那边刚写完的记录能立刻看到
       useEffect(() => {
@@ -353,10 +312,10 @@ window.__ModuleLoader__.load({
       const head = h('div', { className: 'sk-head' },
         h('span', { className: 'sk-title' }, '看板'),
         h('div', { className: 'sk-tabs' },
-          ['drafts', 'docs', 'board', 'table'].map(v => h('button', {
+          ['drafts', 'board', 'table'].map(v => h('button', {
             key: v, className: 'sk-tab' + (view === v ? ' on' : ''),
             onClick: () => setView(v)
-          }, v === 'drafts' ? '草稿箱' : v === 'docs' ? '搁置' : v === 'board' ? '看板' : '表格'))
+          }, v === 'drafts' ? '草稿箱' : v === 'board' ? '看板' : '表格'))
         ),
         h('input', {
           className: 'sk-search', placeholder: '搜索标题 / 编号 / 范围',
@@ -473,10 +432,7 @@ window.__ModuleLoader__.load({
                     disabled: savingDraft,
                     onClick: saveDraft
                   }, savingDraft ? '保存中…' : '保存'),
-                  h('button', { className: 'sk-btn', onClick: () => setDraftEdit(null) }, '取消'),
-                  draft.docId
-                    ? h('button', { className: 'sk-btn', onClick: () => openDraftDoc(draft.docId) }, '打开文档')
-                    : null
+                  h('button', { className: 'sk-btn', onClick: () => setDraftEdit(null) }, '取消')
                 )
               )
               : h('div', {
@@ -489,44 +445,6 @@ window.__ModuleLoader__.load({
                 h('div', { className: 'sk-draft-m' },
                   (draft.updatedAt ? new Date(draft.updatedAt).toLocaleString() : '') + ' · ' + draft.id)
               ))
-        );
-      } else if (view === 'docs') {
-        content = h('div', { className: 'sk-docs' },
-          h('div', { className: 'sk-doclist' },
-            docs.length === 0
-              ? h('div', { className: 'sk-empty' }, '还没有文档。\n在每轮回复末尾的工作区里点「搁置」，这段就会存成一篇 md。')
-              : docs.map(doc => h('div', {
-                key: doc.id,
-                className: 'sk-docrow' + (docSel === doc.id ? ' on' : ''),
-                onClick: () => openDoc(doc.id)
-              },
-                h('div', { className: 'sk-doc-t' }, doc.title || doc.id),
-                h('div', { className: 'sk-doc-m' },
-                  (doc.time ? new Date(doc.time).toLocaleString() : '') + ' · ' + (doc.bytes || 0) + ' 字节')
-              ))
-          ),
-          h('div', { className: 'sk-docmain' },
-            docSel
-              ? h('div', { className: 'sk-docbar' },
-                h('span', { className: 'sk-docid' }, docSel),
-                h('span', { className: 'sk-docstate' }, docDirty ? '未保存' : '已保存'),
-                h('span', { style: { flex: 1 } }),
-                h('button', {
-                  className: 'sk-btn primary',
-                  disabled: docBusy || !docDirty,
-                  onClick: saveDoc
-                }, docBusy ? '保存中…' : '保存')
-              )
-              : null,
-            docSel
-              ? h('textarea', {
-                className: 'sk-docedit',
-                value: docBody,
-                spellCheck: false,
-                onChange: event => { setDocBody(event.target.value); setDocDirty(true); }
-              })
-              : h('div', { className: 'sk-empty' }, '左边选一篇')
-          )
         );
       } else if (view === 'table') {
         const rows = [];
@@ -965,11 +883,11 @@ window.__ModuleLoader__.load({
       .skw-done { position:absolute; right:10px; bottom:10px; font-size:11.5px; color:var(--dsw-alias-label-secondary,#6b7280); }
     `;
 
-    const KIND_CHAR = { task: '任', decision: '决', pitfall: '坑', design: '设' };
-    const KIND_COLOR = { task: '#94a3b8', decision: '#7c3aed', pitfall: '#f97316', design: '#0ea5e9' };
+    const KIND_CHAR = { task: '任', decision: '决', pitfall: '坑', design: '设', tip: '贴' };
+    const KIND_COLOR = { task: '#94a3b8', decision: '#7c3aed', pitfall: '#f97316', design: '#0ea5e9', tip: '#0d9488' };
     const STATUS_COLOR = {
       backlog: '#9aa1ad', todo: '#9aa1ad', in_progress: '#2563eb',
-      in_review: '#7c3aed', done: '#16a34a', blocked: '#dc2626'
+      in_review: '#7c3aed', done: '#16a34a', blocked: '#dc2626', tip: '#0d9488'
     };
 
     /** 卡片大小跟着权重走：越像越显眼。 */
@@ -1136,14 +1054,10 @@ window.__ModuleLoader__.load({
       return latest === undefined || seq >= latest;
     }
 
-    /** 中间放「正在做的事」：进行中的优先，其次本轮刚改的，再次最相关的那张。 */
+    /** 没有中心卡时拿最大的一个节点顶替。 */
     function pickCenter(nodes) {
       if (!nodes.length) return null;
-      const sorted = nodes.slice().sort((a, b) => b.w - a.w);
-      return sorted.find(node => node.status === 'in_progress')
-        || sorted.find(node => node.changed)
-        || sorted[0]
-        || null;
+      return nodes.slice().sort((a, b) => (b.w || 0) - (a.w || 0))[0];
     }
 
     function hhmm(iso) {
@@ -1161,10 +1075,6 @@ window.__ModuleLoader__.load({
       const isLatest = useLatestTurn(sessionId, seq);
 
       const [selected, setSelected] = useState(null);
-      const [editing, setEditing] = useState(null);
-      const [saving, setSaving] = useState(false);
-      const [closing, setClosing] = useState(false);
-      const [closed, setClosed] = useState(null);
       const [refreshing, setRefreshing] = useState(false);
       const [focusEdit, setFocusEdit] = useState(null);
       const [hover, setHover] = useState(null);
@@ -1174,11 +1084,9 @@ window.__ModuleLoader__.load({
       const canvasRef = useRef(null);
 
       const data = store.data;
-      // 圈：贴士全部上圈（总量由进度条压住），分值只决定谁靠里。
-      const allTips = (data && Array.isArray(data.allTips)) ? data.allTips : [];
-      const nodes = allTips.length ? allTips : ((data && Array.isArray(data.nodes)) ? data.nodes : []);
+      // 圈上的节点就是贴士（丛目条目）；中心是工作区中心卡。
+      const nodes = (data && Array.isArray(data.tips)) ? data.tips : [];
       const tipStats = (data && data.tipStats) ? data.tipStats : { total: nodes.length, tokens: 0, budget: 6000, ratio: 0 };
-      const changes = (data && Array.isArray(data.changes)) ? data.changes : [];
 
       useEffect(() => {
         if (!sessionId) return;
@@ -1215,92 +1123,19 @@ window.__ModuleLoader__.load({
         if (next && (!wsStore.data || Date.now() - wsStore.loadedAt > 20000)) loadWorkspace(sessionId);
       }, [sessionId]);
 
-      const patchNode = useCallback((id, patch) => {
-        const base = wsStore.data;
-        if (!base) return;
-        wsPatch({
-          data: {
-            ...base,
-            nodes: (base.nodes || []).map(node => node.id === id ? { ...node, ...patch } : node),
-            changes: (base.changes || []).map(change => change.id === id ? { ...change, ...patch } : change)
-          }
-        });
-      }, []);
-
-      const dropNode = useCallback(id => {
-        const base = wsStore.data;
-        if (!base) return;
-        wsPatch({
-          data: {
-            ...base,
-            nodes: (base.nodes || []).filter(node => node.id !== id),
-            changes: (base.changes || []).filter(change => change.id !== id)
-          }
-        });
-        setSelected(null);
-      }, []);
-
-      const saveEdit = useCallback(() => {
-        if (!editing || saving) return;
-        setSaving(true);
-        api('update', {
-          id: editing.id,
-          expectedRev: editing.rev,
-          patch: { title: editing.title, status: editing.status, body: editing.body }
-        }).then(result => {
-          const item = result.item;
-          patchNode(item.id, {
-            title: item.title,
-            status: item.status,
-            statusLabel: statusLabel(item.status),
-            rev: item.rev,
-            body: item.body,
-            changed: true
-          });
-          setEditing(null);
-        }).catch(() => {}).finally(() => setSaving(false));
-      }, [editing, saving, patchNode]);
-
-      const rollback = useCallback(node => {
-        if (!node || !node.previousRev) return;
-        api('rollback', { id: node.id, rev: node.previousRev }).then(result => {
-          const item = result.item;
-          patchNode(item.id, {
-            title: item.title,
-            status: item.status,
-            statusLabel: statusLabel(item.status),
-            rev: item.rev,
-            body: item.body
-          });
-        }).catch(() => {});
-      }, [patchNode]);
-
-      const removeNode = useCallback(node => {
-        if (!node || !node.id) return;
-        api('delete', { id: node.id }).then(() => dropNode(node.id)).catch(() => {});
-      }, [dropNode]);
-
       const [consolidating, setConsolidating] = useState(false);
-      const [openEvent, setOpenEvent] = useState(null);
       const runConsolidate = useCallback(() => {
         if (!sessionId || consolidating) return;
         setConsolidating(true);
         api('workspace.consolidate', { sessionId })
-          .then(result => {
-            const draft = result && result.draft;
-            const n = draft && Array.isArray(draft.entries) ? draft.entries.length : 0;
-            const packs = result && Array.isArray(result.packs) ? result.packs.length : 0;
-            wsPatch({
-              note: '收纳 ' + packs + ' 包 → ' + ((result && result.events) || 0) + ' 件事 / '
-                + ((result && result.turns) || 0) + ' 个拐点 / ' + n + ' 条草案；销毁贴士 '
-                + ((result && result.removed) || 0) + ' 条'
-            });
+          .then(() => wsPatch({ note: '收纳完成' }))
+          .catch(error => wsPatch({ note: '收纳没成：' + ((error && error.message) || '') }))
+          .finally(() => {
+            setConsolidating(false);
             loadWorkspace(sessionId);
             if (noteTimer.current) clearTimeout(noteTimer.current);
-            noteTimer.current = setTimeout(() => wsPatch({ note: '' }), 8000);
-          })
-          .catch(error => wsPatch({ error: error.message }))
-          .finally(() => setConsolidating(false));
+            noteTimer.current = setTimeout(() => wsPatch({ note: '' }), 6000);
+          });
       }, [sessionId, consolidating]);
 
       const refreshFocus = useCallback(() => {
@@ -1344,15 +1179,6 @@ window.__ModuleLoader__.load({
           .then(() => { setSavingFocus(false); setFocusEdit(null); loadWorkspace(sessionId); wsPatch({ note: '中心卡已保存' }); })
           .catch(error => { setSavingFocus(false); wsPatch({ note: error.message }); });
       }, [focusEdit, savingFocus, sessionId]);
-
-      const finishWorkspace = useCallback(mode => {
-        if (closing || closed) return;
-        setClosing(true);
-        api('workspace.close', { sessionId, mode })
-          .then(result => setClosed(result))
-          .catch(() => {})
-          .finally(() => setClosing(false));
-      }, [sessionId, closing, closed]);
 
       if (!isLatest) return null;
       if (store.error && !data) return null;
@@ -1402,7 +1228,7 @@ window.__ModuleLoader__.load({
           h('svg', null, center ? items.map(it => h('line', {
             key: 'l' + it.node.id,
             x1: cx, y1: cy, x2: it.x, y2: it.y,
-            stroke: it.node.changed ? '#2563eb' : '#cbd3e0',
+            stroke: '#cbd3e0',
             strokeWidth: (0.7 + it.node.w * 1.3).toFixed(2),
             strokeOpacity: (0.25 + it.node.w * 0.55).toFixed(2)
           })) : null),
@@ -1422,7 +1248,7 @@ window.__ModuleLoader__.load({
               body: center.content,
               meta: isFocus
                 ? '工作区草稿' + (center.updatedAt ? ' · 更新于 ' + hhmm(center.updatedAt) : '')
-                : (center.status === 'in_progress' ? '正在做' : center.changed ? '刚改的' : '最相关') + ' · ' + center.statusLabel,
+                : '贴士 · ' + center.statusLabel,
               x: cx, y: cy, w: centerW, h: centerH
             }),
             onMouseLeave: () => setHover(null)
@@ -1445,7 +1271,7 @@ window.__ModuleLoader__.load({
               key: it.node.id,
               title: it.node.title,
               body: it.node.body || '',
-              meta: it.node.statusLabel + (it.node.scope ? ' · ' + it.node.scope : '') + (it.node.changed ? ' · 本轮改动' : ''),
+              meta: it.node.statusLabel + (it.node.time ? ' · ' + hhmm(it.node.time) : ''),
               x: it.x, y: it.y, w: it.w, h: it.h
             }),
             onMouseLeave: () => setHover(null)
@@ -1484,71 +1310,18 @@ window.__ModuleLoader__.load({
           h('span', { style: { flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, node.title)
         ),
         h('div', { className: 'skw-row-s' },
-          node.statusLabel + ' · ' + (node.scope || '未定范围')
-          + (node.changed ? ' · 本轮改动' : '')
-          + (node.reason && !node.changed ? ' · ' + node.reason : '')
+          node.statusLabel + (node.dismissed ? ' · 叉掉 ' + node.dismissed : '')
         )
       );
 
       const list = () => h('div', { className: 'skw-list' },
-        (() => {
-          const draft = data && data.consolidation ? data.consolidation : null;
-          if (!draft || !Array.isArray(draft.entries) || !draft.entries.length) return null;
-          return h('div', { className: 'skw-draft' },
-            h('div', { className: 'skw-sect' },
-              h('span', null, '待确认的看板草案'),
-              h('span', { className: 'skw-sect-x' }, draft.entries.length + ' 条 · 还没入看板库')
-            ),
-            draft.entries.map((entry, index) => h('div', { key: 'cd' + index, className: 'skw-draft-row' },
-              h('div', { className: 'skw-draft-t' }, h('span', { className: 'skw-draft-n' }, String(index + 1) + '.'), entry.title),
-              entry.summary ? h('div', { className: 'skw-draft-s' }, entry.summary) : null,
-              h('div', { className: 'skw-draft-m' }, '状态：' + (entry.status || 'todo'))
-            ))
-          );
-        })(),
-        (() => {
-          const events = data && Array.isArray(data.events) ? data.events : [];
-          if (!events.length) return null;
-          const turnTotal = events.reduce((n, event) => n + ((event.turns || []).length), 0);
-          const epoch = Number(data && data.epoch) || 1;
-          return h('div', { className: 'skw-draft' },
-            h('div', { className: 'skw-sect' },
-              h('span', null, '事件'),
-              h('span', { className: 'skw-sect-x' },
-                events.length + ' 件 · ' + turnTotal + ' 个拐点' + (epoch > 1 ? ' · 第 ' + epoch + ' 代' : ''))
-            ),
-            events.map(event => {
-              const open = openEvent === event.id;
-              const turns = event.turns || [];
-              return h('div', { key: 'ev' + event.id, className: 'skw-draft-row' },
-                h('div', {
-                  className: 'skw-draft-t',
-                  style: { cursor: 'pointer' },
-                  onClick: () => setOpenEvent(open ? null : event.id)
-                },
-                  h('span', { className: 'skw-draft-n' }, open ? '▾' : '▸'),
-                  event.title
-                ),
-                h('div', { className: 'skw-draft-m' }, turns.length + ' 个拐点'),
-                open && event.summary ? h('div', { className: 'skw-draft-s' }, event.summary) : null,
-                open ? turns.map((turn, index) => h('div', {
-                  key: 't' + index,
-                  className: 'skw-draft-s',
-                  style: { opacity: 0.85, marginTop: 4 }
-                }, (turn.when ? turn.when + ' · ' : '') + turn.text)) : null
-              );
-            })
-          );
-        })(),
-        h('div', { className: 'skw-sect' }, h('span', null, '本轮改动'), h('span', { className: 'skw-sect-x' }, changes.length ? changes.length + ' 条' : '无')),
-        changes.length === 0
-          ? h('div', { className: 'skw-empty' }, '本轮没改看板。')
-          : changes.map(row),
-        h('div', { className: 'skw-sect' }, h('span', null, '相关条目'), h('span', { className: 'skw-sect-x' }, nodes.length ? nodes.length + ' 条' : null)),
+        h('div', { className: 'skw-sect' },
+          h('span', null, '贴士 · 丛目'),
+          h('span', { className: 'skw-sect-x' }, nodes.length ? nodes.length + ' 条' : null)),
         h('div', { className: 'skw-terms' },
-          '话题：' + (((data && data.topic) && data.topic) ? data.topic : '（没有命中词）')),
+          '话题：' + (data && data.topic ? data.topic : '（没有命中词）')),
         nodes.length === 0
-          ? h('div', { className: 'skw-empty' }, '看板上还没有和这段对话相关的条目。')
+          ? h('div', { className: 'skw-empty' }, '还没有贴士。')
           : nodes.map(row)
       );
 
@@ -1575,59 +1348,19 @@ window.__ModuleLoader__.load({
           );
         }
         if (!focus) return null;
-        if (editing && editing.id === focus.id) {
-          return h('div', { className: 'skw-sheet' },
-            h('div', { className: 'k' }, '编辑 · ' + editing.id),
-            h('div', { className: 'skw-edit' },
-              h('input', {
-                value: editing.title,
-                placeholder: '标题',
-                onChange: e => setEditing({ ...editing, title: e.target.value })
-              }),
-              h('select', {
-                value: editing.status,
-                onChange: e => setEditing({ ...editing, status: e.target.value })
-              }, STATUSES.map(s => h('option', { key: s.id, value: s.id }, s.label))),
-              h('textarea', {
-                value: editing.body,
-                placeholder: '正文：第一行是结论',
-                onChange: e => setEditing({ ...editing, body: e.target.value })
-              }),
-              h('div', { className: 'skw-acts' },
-                h('button', { className: 'skw-b primary', disabled: saving, onClick: saveEdit }, saving ? '保存中…' : '保存'),
-                h('button', { className: 'skw-b', onClick: () => setEditing(null) }, '取消')
-              )
-            )
-          );
-        }
         return h('div', { className: 'skw-sheet' },
-          h('div', { className: 'k' }, '卡片 · ' + focus.id),
+          h('div', { className: 'k' }, '贴士 · ' + focus.id),
           h('h3', null, focus.title),
           h('div', { className: 'skw-pills' },
             h('span', { className: 'skw-pill' },
               h('span', { className: 'd', style: { background: STATUS_COLOR[focus.status] || '#9aa1ad' } }),
               focus.statusLabel
             ),
-            h('span', { className: 'skw-pill' }, kindLabel(focus.kind)),
-            h('span', { className: 'skw-pill' }, focus.scope || '未定范围'),
-            h('span', { className: 'skw-pill' }, 'r' + focus.rev),
-            focus.changed ? h('span', { className: 'skw-pill' }, '本轮改动') : null
+            focus.time ? h('span', { className: 'skw-pill' }, hhmm(focus.time)) : null,
+            focus.dismissed ? h('span', { className: 'skw-pill' }, '叉掉 ' + focus.dismissed) : null
           ),
-          h('p', null, focus.body ? displayContent(focus.body) : '（没有正文）'),
-          focus.historyLine ? h('p', { style: { fontSize: 11.5, opacity: .8 } }, focus.historyLine) : null,
+          h('p', null, focus.body ? focus.body : '（没有正文）'),
           h('div', { className: 'skw-acts' },
-            h('button', {
-              className: 'skw-b primary',
-              onClick: () => setEditing({
-                id: focus.id, rev: focus.rev, title: focus.title, status: focus.status, body: focus.body || ''
-              })
-            }, '编辑'),
-            focus.changed && focus.previousRev
-              ? h('button', { className: 'skw-b', onClick: () => rollback(focus) }, '回滚')
-              : null,
-            focus.changed && focus.created
-              ? h('button', { className: 'skw-b danger', onClick: () => removeNode(focus) }, '删除')
-              : null,
             h('span', { style: { flex: 1 } }),
             h('button', { className: 'skw-b', onClick: () => setSelected(null) }, '收起')
           )
@@ -1657,7 +1390,6 @@ window.__ModuleLoader__.load({
             }, consolidating ? '…' : '⎘'),
             h('span', { className: 'skw-grow' }),
             store.note ? h('span', { className: 'skw-hint', style: { color: 'var(--dsw-alias-state-warn-primary,#b45309)' } }, store.note) : null,
-            changes.length ? h('span', { className: 'skw-hint' }, '本轮改了 ' + changes.length) : null,
             h('button', {
               type: 'button',
               className: 'skw-switch' + (store.open ? ' on' : ''),
@@ -1671,37 +1403,7 @@ window.__ModuleLoader__.load({
             : !data
               ? h('div', { className: 'skw-empty' }, '读取中…')
               : h('div', { className: 'skw-body' }, store.view === 'graph' ? graph() : list())),
-          !store.open ? null : sheet(),
-          !store.open ? null : (closed
-            ? h('div', { className: 'skw-done' },
-              closed.mode === 'shelve'
-                ? '已搁置 · ' + ((closed.doc && closed.doc.id) || '') + '（看板 · 文档）'
-                : (closed.mode === 'todo' ? '已转待办 · ' : '已完结 · ')
-                  + ((closed.item && closed.item.id) || '')
-                  + (closed.mode === 'todo' ? '（看板 · 待办）' : '（看板 · 已完成）'))
-            : h('div', { className: 'skw-actions' },
-              h('button', {
-                type: 'button',
-                className: 'skw-act',
-                disabled: closing,
-                title: '收成一篇文档，进「文档」列表',
-                onClick: () => finishWorkspace('shelve')
-              }, '搁置'),
-              h('button', {
-                type: 'button',
-                className: 'skw-act',
-                disabled: closing,
-                title: '收成一条待办记录：设计定了，还没动手',
-                onClick: () => finishWorkspace('todo')
-              }, '待办'),
-              h('button', {
-                type: 'button',
-                className: 'skw-act primary',
-                disabled: closing,
-                title: '收成一条已完成的看板记录',
-                onClick: () => finishWorkspace('done')
-              }, closing ? '处理中…' : '完结')
-            ))
+          !store.open ? null : sheet()
         )
       );
     }

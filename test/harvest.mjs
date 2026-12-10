@@ -120,6 +120,47 @@ await ok('一轮结束会真的写出贴士', async () => {
   }
 });
 
+await ok('贴士出生带签：旧目抄号，新目当场发号，写歪的也按新目收', async () => {
+  const { readMatters, appendMatter } = await import('../lib/matters.js');
+  const ws = readTips(dir)[0] && (await import('../lib/workspaces.js')).workspaceForSession(dir, 's1');
+  const seeded = appendMatter(dir, { workspaceId: ws.id, title: '断代处理' });
+  const stub = stubFetch(
+    seeded.id + '|断代三条定案：标题变才算改朝' + LF
+    + '新|队列机制|定纲收目排一条串行队' + LF
+    + 'e99|目表上没这个号' + LF
+    + '没带签也要收'
+  );
+  try {
+    const before = readTips(dir).length;
+    emit('user/message', {});
+    emit('assistant/message', {});
+    emit('turn/end', {});
+    for (let i = 0; i < 40; i += 1) {
+      if (readTips(dir).length >= before + 4) break;
+      await sleep(50);
+    }
+    const tips = readTips(dir).slice(before);
+    assert.equal(tips.length, 4, '四条都要落盘，实际 ' + tips.length);
+    assert.equal(tips[0].mu, seeded.id, '旧目抄号');
+    const matters = readMatters(dir);
+    const issued = matters.filter(m => m.title === '队列机制');
+    assert.equal(issued.length, 1, '新目要当场发号进台账');
+    assert.equal(tips[1].mu, issued[0].id, '贴士签要写成发出来的号');
+    assert.equal(tips[1].newMu, '队列机制', '原话留着备查');
+    const stray = matters.find(m => m.title === '目表上没这个号');
+    const bare = matters.find(m => m.title === '没带签也要收');
+    assert.ok(stray, '写歪的号按新目立目，标题是那句话');
+    assert.ok(bare, '没带签按新目立目');
+    assert.equal(tips[2].mu, stray.id, '写歪的落在它自己的新目上');
+    assert.equal(tips[3].mu, bare.id, '没带签落在它自己的新目上');
+    assert.ok('seqLo' in tips[0].source, '要记 seq 指针（内存兜底时为 null）');
+    assert.ok(stub.calls.length >= 1);
+    assert.ok(stub.calls[0].body.includes(seeded.id + '  断代处理'), '事目表要进上下文，实际：' + stub.calls[0].body.slice(0, 400));
+  } finally {
+    stub.restore();
+  }
+});
+
 await ok('模型说「没有」时不写脏数据', async () => {
   const before = readTips(dir).length;
   const stub = stubFetch('没有');

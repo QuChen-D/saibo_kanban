@@ -1,57 +1,38 @@
 /**
  * saibo-kanban — AI 与人共用的活看板。
  *
- * 八个工具 + 一个页面（收件箱 / 看板 / 表格）+ 对话里的「kanban」弹窗。
- * 数据落在 $DSH_HOME/saibo_kanban/records.jsonl；页面通过 /saibo-kanban/api 读写。
- * 弹窗里展示本轮相关条目和 AI 本轮的看板改动（改动可回滚），不往用户消息里写任何东西。
+ * 设计见 docs/DESIGN.md：贴士=丛目，事目=活目录，看板卡=流通代币。
+ * 数据落在 $DSH_HOME/saibo_kanban/；页面通过 /saibo-kanban/api 读写。
  */
 import { Store, defaultDataDir } from './store.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { createTools } from './tools.js';
-import { normalizeKinds, BoardError, STATUSES, condenseBody } from './core.js';
+import { normalizeKinds, BoardError, condenseBody } from './core.js';
 import { readXlsxBuffer } from './lib/xlsx.js';
 import { buildImport, describeImport } from './lib/import-map.js';
-import {
-  buildIndex, searchIndex, hitView, buildInjectText, estimateTokens, displayTerms
-} from './lib/recall.js';
-import { appendRecall, recallStats } from './lib/recall-log.js';
 import {
   workspaceForSession, listDrafts, appendWorkspace, readWorkspaces, newWorkspaceId, resolveWorkspace
 } from './lib/workspaces.js';
 import { fingerprintOf, fingerprintHintOf, fingerprintOfText, fingerprintHintOfText } from './lib/fingerprint.js';
 import {
-  frameCheckpoint, intentSection, readSummary, writeSummary
-} from './lib/compact.js';
-import {
-  SEED_PROMPT, SLICE_USERS, STEP_PROMPT, foldAnchor, isUnchangedText, sliceByUsers
-} from './lib/anchor.js';
-import {
-  TIP_BUDGET, TIP_PROMPT, appendDismiss, appendTip, parseTips, readDismiss, readTips, removeTips, scoreTips, tipsOfWorkspace
+  TIP_BUDGET, TIP_PROMPT, appendTip, estimateTokens, parseTips,
+  readDismiss, readTips, removeTips, retagTips, tipsOfWorkspace
 } from './lib/tips.js';
 import {
-  ASSIGN_PROMPT, PACK_BUDGET, SUMMARY_PROMPT, appendConsolidation, buildAssignMaterial,
-  buildSummaryMaterial, eventsToDraftEntries, latestDraft, parseAssign, parseConsolidation, parseSummary,
-  planAssignments, planPacks, readConsolidations
-} from './lib/consolidate.js';
-import { appendEvent, mergeEvent, nextEventId, readEvents, timeStamp } from './lib/events.js';
+  appendMatter, markMatterMerged, matterByTitle, mattersOfWorkspace, readMatters, resolveMatterId
+} from './lib/matters.js';
+import { appendLinks } from './lib/linklog.js';
+import {
+  appendManuscript, manuscriptOf, MERGE_PROMPT, parseMerge,
+  parseRevision, readManuscripts, REVISE_PROMPT, reviseInput
+} from './lib/manuscripts.js';
 
 export const inject = ['tools', 'webServer'];
 
-const STATUS_LABEL = new Map(STATUSES.map(s => [s.id, s.label]));
-
-/** 检索索引按 store 缓存；看板事件数变了才重建。 */
-const recallCache = new WeakMap();
-
-function recallIndexFor(store) {
-  const cached = recallCache.get(store);
-  const rev = String(store.events);
-  if (cached && cached.rev === rev) return cached.index;
-  const index = buildIndex(store.items);
-  recallCache.set(store, { rev, index });
-  return index;
-}
+/** 一包贴士的容量（token）。到这儿就切一刀，是人定的批次边界。 */
+const PACK_BUDGET = 5000;
 
 export function apply(ctx, config) {
   const settings = config && typeof config === 'object' ? config : {};
@@ -66,8 +47,7 @@ export function apply(ctx, config) {
     maxBriefChars: Number.isFinite(settings.maxBriefChars) ? settings.maxBriefChars : 4000
   });
 
-  // AI 只拿只读工具。看板是任务管理，只在收口（完结/搁置/待办）时由人触发产生；
-  // 中心卡只在刷新时变。写能力不在 AI 手里，就不存在「它会不会去写」这个问题。
+  // AI 只拿只读工具。写能力不在 AI 手里，就不存在「它会不会去写」这个问题。
   const READ_ONLY_TOOLS = new Set(['board_brief', 'board_search']);
   for (const tool of tools) {
     if (!READ_ONLY_TOOLS.has(tool.name)) continue;
@@ -91,7 +71,7 @@ export function apply(ctx, config) {
           if (!pair.user) return;
           const print = workspaceFingerprint(ctx, id, store);
           const workspace = ensureWorkspace(store, id, print, 'tips');
-          await harvestTips(ctx, store, settings, id, workspace.id, pair, startedAt);
+          await harvestTips(ctx, store, settings, id, workspace, pair, startedAt);
         })().finally(() => { if (harvestInFlight.get(id) === job) harvestInFlight.delete(id); });
         harvestInFlight.set(id, job);
         // 收完贴士看一眼攒够一包没有；够了就自己压一次，不等人点
@@ -176,14 +156,8 @@ async function dispatch(ctx, store, settings, turnState, method, args) {
       const plan = buildImport(readXlsxBuffer(decodeData(args.data)));
       return applyPlan(store, plan, args.includeNotes === true);
     }
-    case 'recall': {
-      return recallTurn(ctx, store, args, settings);
-    }
     case 'workspace': {
       return workspaceView(ctx, store, turnState, args, settings);
-    }
-    case 'workspace.close': {
-      return closeWorkspace(ctx, store, turnState, args, settings);
     }
     case 'workspace.summarize': {
       return summarizeWorkspace(ctx, store, turnState, args, settings);
@@ -196,27 +170,6 @@ async function dispatch(ctx, store, settings, turnState, method, args) {
     }
     case 'drafts.list': {
       return { drafts: listDrafts(store.dataDir) };
-    }
-    case 'docs.list': {
-      return { docs: listDocs(store.dataDir) };
-    }
-    case 'docs.get': {
-      return getDoc(store.dataDir, args.id);
-    }
-    case 'docs.save': {
-      return saveDocBody(store.dataDir, args.id, args.body);
-    }
-    case 'recall.stats': {
-      return recallStats(store.dataDir, Number.isFinite(args.days) ? args.days : 1);
-    }
-    case 'turn.changes': {
-      const sessionId = typeof args.sessionId === 'string' ? args.sessionId : '';
-      const state = turnState.get(sessionId);
-      if (!state || !Array.isArray(state.changes) || state.changes.length === 0) return { changes: [] };
-      if (args.messageId && state.lastAssistantId && args.messageId !== state.lastAssistantId) {
-        return { changes: [] };
-      }
-      return { messageId: state.lastAssistantId, changes: state.changes };
     }
     default:
       throw new Error(`未知方法: ${method}`);
@@ -301,7 +254,6 @@ function ensureWorkspace(store, sessionId, print, by) {
     content: '',
     state: 'draft',
     sessions: [sessionId],
-    docId: '',
     fingerprint: print.hash,
     fingerprintHint: print.hint,
     rev: 1,
@@ -331,92 +283,6 @@ function workspaceFingerprint(ctx, sessionId, store) {
 }
 
 /** 取这一轮的用户消息 + 助手消息，供召回当查询。 */
-function resolveTurn(ctx, args) {
-  if (typeof args.text === 'string' && args.text.trim()) {
-    return { user: args.text, prevUser: '', assistant: '', messageId: '' };
-  }
-  const sessionId = typeof args.sessionId === 'string' ? args.sessionId : '';
-  const messages = sessionMessages(ctx, sessionId);
-  const start = typeof args.messageId === 'string' && args.messageId
-    ? messages.findIndex(m => m && m.id === args.messageId)
-    : messages.length - 1;
-  if (start < 0) throw new BoardError('NO_MESSAGE', '找不到这条消息');
-  const picked = pickTextMessage(messages, start);
-  const anchorIndex = picked ? messages.indexOf(picked.message) : start;
-  let user = '';
-  let prevUser = '';
-  let userIndex = -1;
-  for (let i = anchorIndex; i >= 0; i -= 1) {
-    const message = messages[i];
-    if (!message || message.role !== 'user') continue;
-    const text = messageText(message);
-    if (!text) continue;
-    user = text;
-    userIndex = i;
-    break;
-  }
-  for (let i = userIndex - 1; i >= 0; i -= 1) {
-    const message = messages[i];
-    if (!message || message.role !== 'user') continue;
-    const text = messageText(message);
-    if (!text) continue;
-    prevUser = text;
-    break;
-  }
-  return {
-    user,
-    prevUser,
-    assistant: picked ? picked.text : '',
-    messageId: picked ? picked.message.id : ''
-  };
-}
-
-/** 只读召回：算一遍相关条目并记账，不注入模型。 */
-function recallTurn(ctx, store, args, settings) {
-  const turn = resolveTurn(ctx, args);
-  const parts = [];
-  if (turn.user) parts.push({ text: turn.user, weight: 1 });
-  if (turn.prevUser && turn.user.length < 8) parts.push({ text: turn.prevUser, weight: 0.7 });
-  if (turn.assistant) parts.push({ text: turn.assistant.slice(0, 1500), weight: 0.4 });
-
-  const threshold = Number.isFinite(settings.recallThreshold) ? settings.recallThreshold : 3;
-  const previewLimit = Number.isFinite(settings.recallPreviewLimit) ? settings.recallPreviewLimit : 5;
-  const injectLimit = Number.isFinite(settings.recallInjectLimit) ? settings.recallInjectLimit : 4;
-  const ranked = searchIndex(recallIndexFor(store), store.items, parts, { limit: previewLimit, threshold });
-  const views = ranked.map(hit => hitView(hit, store));
-  const injectText = buildInjectText(views, { limit: injectLimit });
-  const injectTokens = estimateTokens(injectText);
-  const terms = displayTerms(ranked, 6);
-  const hitRows = views.filter(view => view.reason !== '低分' && view.reason !== '泛词').length;
-  const recallId = `rc-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
-
-  appendRecall(store.dataDir, {
-    v: 1,
-    recallId,
-    time: new Date().toISOString(),
-    sessionId: typeof args.sessionId === 'string' ? args.sessionId : '',
-    messageId: turn.messageId || '',
-    terms,
-    hitRows,
-    candidateRows: views.length,
-    injectText,
-    injectTokens,
-    injected: false,
-    actualTokens: 0
-  });
-
-  return {
-    recallId,
-    messageId: turn.messageId,
-    query: { user: turn.user.slice(0, 120), terms },
-    views,
-    threshold,
-    injectText,
-    injectTokens,
-    displayTokens: 0,
-    stats: recallStats(store.dataDir, 1)
-  };
-}
 
 /**
  * 运行时会往会话里追加上下文块——`<system-reminder>…`、`## Runtime context`、
@@ -438,172 +304,74 @@ function isRuntimeOnly(text) {
 }
 
 /**
- * 工作区：这个会话最近在聊什么 × 看板上有什么。
- * 查询用最近几条用户消息拼（不是只取最后一句），节点比单轮召回更稳，
- * 换一轮对话图不会整体重排。本轮改动直接算满权，排在最里圈。
+ * 工作区抽屉：中心卡（纲）+ 这个工作区攒下的贴士（丛目）。
+ * 贴士按落盘时间排，带叉掉次数；tipStats 给收纳进度条。
  */
 export function workspaceView(ctx, store, turnState, args, settings) {
   const sessionId = typeof args.sessionId === 'string' ? args.sessionId : '';
   const messages = sessionMessages(ctx, sessionId);
 
-  const users = [];
-  for (let i = messages.length - 1; i >= 0 && users.length < 4; i -= 1) {
+  let topic = '';
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
     const message = messages[i];
     if (!message || message.role !== 'user') continue;
     const raw = messageText(message);
     if (!raw || isRuntimeOnly(raw)) continue;
     const text = cleanUserText(raw);
-    if (text) users.push(text);
-  }
-  if (users.length === 0) {
-    return { sessionId, topic: '', nodes: [], changes: [], terms: [], stats: recallStats(store.dataDir, 1) };
+    if (text) { topic = text.replace(/\s+/g, ' ').trim().slice(0, 42); break; }
   }
 
-  const topic = users[0].replace(/\s+/g, ' ').trim().slice(0, 42);
-  const WEIGHTS = [1, 0.85, 0.7, 0.55];
-  const parts = users.map((text, i) => ({ text, weight: WEIGHTS[i] || 0.5 }));
-
-  const threshold = Number.isFinite(settings.recallThreshold) ? settings.recallThreshold : 3;
-  const limit = Number.isFinite(settings.workspaceLimit) ? settings.workspaceLimit : 12;
-  const ranked = searchIndex(recallIndexFor(store), store.items, parts, { limit, threshold });
-  const views = ranked.map(hit => hitView(hit, store));
-  let maxScore = 0;
-  for (const view of views) if (view.score > maxScore) maxScore = view.score;
-
-  const state = turnState.get(sessionId);
-  const messageId = typeof args.messageId === 'string' ? args.messageId : '';
-  const changes = state && Array.isArray(state.changes)
-    && (!messageId || !state.lastAssistantId || messageId === state.lastAssistantId)
-    ? state.changes : [];
-
-  const byId = new Map();
-  for (const view of views) {
-    const ratio = maxScore > 0 ? view.score / maxScore : 0;
-    byId.set(view.id, { ...view, w: Number((0.35 + 0.65 * ratio).toFixed(2)), changed: false });
-  }
-  for (const change of changes) {
-    const prev = byId.get(change.id);
-    byId.set(change.id, {
-      id: change.id,
-      title: change.title,
-      status: change.status,
-      statusLabel: change.statusLabel,
-      kind: change.kind,
-      scope: change.scope || '',
-      rev: change.rev,
-      body: change.body || (prev ? prev.body : ''),
-      score: prev ? prev.score : 0,
-      coverage: prev ? prev.coverage : 0,
-      reason: prev ? prev.reason : '本轮改动',
-      matched: prev ? prev.matched : [],
-      historyLine: prev ? prev.historyLine : '',
-      previousRev: change.previousRev,
-      created: !!change.created,
-      w: 1,
-      changed: true
-    });
-  }
-
-  const nodes = [...byId.values()].sort((a, b) => b.w - a.w);
-
-  // 工作区：AI 写过的中心摘要就是中心卡；顺带保证草稿文档已经落盘
+  // 草稿在第一句话就该存在：贴士归属草稿，没有草稿贴士就没有宿主。
   const print = workspaceFingerprint(ctx, sessionId, store);
   let workspace = resolveWorkspace(store.dataDir, sessionId, print.hash, print.hint);
-  // 草稿在第一句话就该存在：贴士归属草稿，没有草稿贴士就没有宿主。
   if (!workspace) workspace = ensureWorkspace(store, sessionId, print, 'view');
-  if (workspace && !workspace.docId) {
-    const docId = `d-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
-    const body = [`# ${workspace.title}`, '', `> 草稿 · ${workspace.updatedAt || ''}`, '', workspace.summary || '', ''].join('\n');
-    const bytes = writeDocFile(store.dataDir, docId, body);
-    appendDocIndex(store.dataDir, {
-      v: 1, id: docId, title: workspace.title, sessionId,
-      time: new Date().toISOString(), bytes, state: 'draft', note: '工作区草稿'
-    });
-    appendWorkspace(store.dataDir, { ...workspace, docId, updatedAt: new Date().toISOString() });
-    workspace = { ...workspace, docId };
-  }
+
   const focus = workspace
     ? {
       id: workspace.id,
       what: workspace.what || workspace.title || '',
       content: workspace.content || workspace.summary || '',
       state: workspace.state || 'draft',
-      docId: workspace.docId || '',
       updatedAt: workspace.updatedAt || ''
     }
     : null;
-  const terms6 = displayTerms(ranked, 6);
 
-  // 圈：以中心卡 + 最近一轮贴士为查询包，给所有贴士打分。
-  // 最近一轮的贴士不管分值都在圈内；其余按分值过阈值。圈内不设数量上限。
-  // 只取这个草稿自己的贴士：贴士归属草稿，草稿归属对话，别的对话的东西不混进来。
   const allTips = workspace ? tipsOfWorkspace(readTips(store.dataDir), workspace.id, workspace.sessions) : [];
-  // 「最近一轮」只能算这个会话的——贴士是全局池子，别的对话的最后一轮不能顶掉这里的。
   let lastTurnAt = '';
   for (const tip of allTips) {
     if (!tip.source || tip.source.sessionId !== sessionId) continue;
     const at = tip.source.turnStartedAt ? tip.source.turnStartedAt : '';
     if (at > lastTurnAt) lastTurnAt = at;
   }
-  const recentIds = allTips
-    .filter(tip => tip.source && tip.source.sessionId === sessionId && tip.source.turnStartedAt === lastTurnAt)
-    .map(tip => tip.id);
-  const query = [focus ? focus.what : '', focus ? focus.content : '', ...allTips.filter(t => recentIds.includes(t.id)).map(t => t.text)].join(LF);
   const dismissedBy = new Map();
   for (const entry of readDismiss(store.dataDir)) {
     if (entry.workspaceId && workspace && entry.workspaceId !== workspace.id) continue;
     dismissedBy.set(entry.tipId, (dismissedBy.get(entry.tipId) || 0) + 1);
   }
-  // 不按阈值切了：总量由进度条压住，所以贴士全部上圈。
-  // 分值只用来排布（越相关越靠里），不再决定谁上圈。
-  const scored = scoreTips(allTips, query, { recentIds, threshold: 0 });
-  const ordered = scored.items.slice().sort((a, b) => (b.recent - a.recent) || (b.score - a.score));
+
+  const ordered = allTips.slice().sort((a, b) => String(a.time || '').localeCompare(String(b.time || '')));
   const tipBudget = Number.isFinite(settings.workspaceTipBudget) ? settings.workspaceTipBudget : TIP_BUDGET;
   const tipTokens = allTips.reduce((sum, tip) => sum + estimateTokens(tip.text), 0);
-  const circle = { items: ordered, total: ordered.length };
-  const circleNode = (tip, index) => ({
+  const node = tip => ({
     id: tip.id,
     title: String(tip.text || '').slice(0, 60),
     body: String(tip.text || ''),
     kind: 'tip',
     status: 'tip',
-    statusLabel: tip.recent ? '刚记的' : '贴士',
+    statusLabel: '贴士',
     scope: '',
     rev: 1,
-    score: tip.score,
-    coverage: 0,
-    reason: '分值 ' + tip.score,
-    matched: [],
-    historyLine: '',
-    w: Number((0.35 + 0.65 * (tip.score || 0)).toFixed(2)),
-    changed: Boolean(tip.recent),
-    recent: Boolean(tip.recent),
-    dismissed: dismissedBy.get(tip.id) || 0,
-    order: index
-  });
-
-  appendRecall(store.dataDir, {
-    v: 1,
-    recallId: `ws-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
-    time: new Date().toISOString(),
-    sessionId,
-    messageId,
-    terms: terms6,
-    hitRows: ordered.length,
-    candidateRows: circle.total,
-    injectText: '',
-    injectTokens: 0,
-    injected: false,
-    actualTokens: 0
+    w: 0.4,
+    time: tip.time || '',
+    mu: tip.mu || '',
+    dismissed: dismissedBy.get(tip.id) || 0
   });
 
   return {
     sessionId,
     topic,
     focus,
-    nodes: ordered.map(circleNode),
-    tips: ordered.map(circleNode),
-    allTips: ordered.map(circleNode),
+    tips: ordered.map(node),
     tipStats: {
       total: ordered.length,
       tokens: tipTokens,
@@ -611,328 +379,10 @@ export function workspaceView(ctx, store, turnState, args, settings) {
       ratio: tipBudget > 0 ? Number((tipTokens / tipBudget).toFixed(3)) : 0,
       lastTurn: lastTurnAt
     },
-    consolidation: latestDraft(store.dataDir, workspace.id),
-    epoch: Number.isFinite(Number(workspace.epoch)) ? Number(workspace.epoch) : 1,
-    events: readEvents(store.dataDir, workspace.id, {
-      epoch: Number.isFinite(Number(workspace.epoch)) ? Number(workspace.epoch) : 1
-    }).map(event => ({
-      id: event.id,
-      title: event.title,
-      summary: event.summary,
-      turns: (event.turns || []).map(turn => ({ when: turn.when, text: turn.text })),
-      rev: event.rev
-    })),
-    changes,
-    terms: terms6,
-    threshold,
-    stats: recallStats(store.dataDir, 1)
   };
-}
-
-/** 文档：一篇 md 一个文件，索引追加在 docs.jsonl（只追加，列表按 id 取最后一条）。 */
-function docsDir(dataDir) { return path.join(dataDir, 'docs'); }
-
-function docsIndexPath(dataDir) { return path.join(dataDir, 'docs.jsonl'); }
-
-export function listDocs(dataDir) {
-  const file = docsIndexPath(dataDir);
-  if (!fs.existsSync(file)) return [];
-  const byId = new Map();
-  for (const line of fs.readFileSync(file, 'utf8').split('\n')) {
-    if (!line.trim()) continue;
-    try {
-      const entry = JSON.parse(line);
-      if (!entry || !entry.id) continue;
-      byId.set(entry.id, { ...(byId.get(entry.id) || {}), ...entry });
-    } catch { /* 坏行跳过 */ }
-  }
-  return [...byId.values()].sort((a, b) => String(b.time).localeCompare(String(a.time)));
-}
-
-function assertDocId(id) {
-  if (typeof id !== 'string' || !/^d-[a-z0-9]+$/.test(id)) throw new BoardError('BAD_DOC_ID', '文档 id 不对');
-  return id;
-}
-
-export function getDoc(dataDir, id) {
-  assertDocId(id);
-  const file = path.join(docsDir(dataDir), `${id}.md`);
-  if (!fs.existsSync(file)) throw new BoardError('NO_DOC', '找不到这篇文档');
-  const entry = listDocs(dataDir).find(doc => doc.id === id) || { id, title: id, time: '' };
-  return { ...entry, body: fs.readFileSync(file, 'utf8') };
-}
-
-function writeDocFile(dataDir, id, body) {
-  const dir = docsDir(dataDir);
-  fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, `${id}.md`), body, 'utf8');
-  return Buffer.byteLength(body, 'utf8');
-}
-
-function appendDocIndex(dataDir, entry) {
-  fs.appendFileSync(docsIndexPath(dataDir), JSON.stringify(entry) + '\n', 'utf8');
-}
-
-function firstLine(text) {
-  for (const raw of String(text || '').split('\n')) {
-    const line = raw.replace(/^#+\s*/, '').trim();
-    if (line) return line.slice(0, 80);
-  }
-  return '';
-}
-
-export function saveDocBody(dataDir, id, body) {
-  if (typeof body !== 'string') throw new BoardError('BAD_BODY', '正文必须是文本');
-  const doc = getDoc(dataDir, id);
-  const bytes = writeDocFile(dataDir, id, body);
-  const entry = {
-    v: 1,
-    id,
-    title: firstLine(body) || doc.title,
-    sessionId: doc.sessionId || '',
-    time: new Date().toISOString(),
-    bytes,
-    note: '编辑'
-  };
-  appendDocIndex(dataDir, entry);
-  return { id, title: entry.title, time: entry.time, bytes };
-}
-
-function pickScope(nodes) {
-  const counts = new Map();
-  for (const node of nodes) {
-    const scope = String(node.scope || '').trim();
-    if (!scope) continue;
-    counts.set(scope, (counts.get(scope) || 0) + 1);
-  }
-  let best = '';
-  let bestCount = 0;
-  for (const [scope, count] of counts) {
-    if (count > bestCount) { best = scope; bestCount = count; }
-  }
-  return best;
-}
-
-/** 完结写成的一条记录：标题是这段在做什么，正文带上关联和本轮改动。 */
-function renderRecord({ related, changed }) {
-  const lines = [];
-  const ids = related.slice(0, 10).map(node => node.id);
-  lines.push('关联：' + (ids.length ? ids.join('、') + (related.length > ids.length ? ` 等 ${related.length} 条` : '') : '无'));
-  lines.push(changed.length
-    ? '本轮改动：' + changed.map(node => node.title).join('；')
-    : '本轮没有改动看板。');
-  return lines.join('\n');
-}
-
-/** 搁置写成的文档：一篇 md，人可以直接打开改。 */
-function renderDoc({ title, view, related, changed }) {
-  const now = new Date();
-  const pad = value => String(value).padStart(2, '0');
-  const stamp = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
-  const lines = [];
-  lines.push(`# ${title}`);
-  lines.push('');
-  lines.push(`> 搁置 · ${stamp} · 来源会话 ${view.sessionId || '—'}`);
-  lines.push('');
-  lines.push('## 在聊什么');
-  lines.push('');
-  lines.push(view.topic || '—');
-  lines.push('');
-  lines.push('## 相关的看板条目');
-  lines.push('');
-  if (!related.length) lines.push('（无）');
-  for (const node of related) {
-    lines.push(`- ${node.title}（${node.statusLabel}${node.scope ? ' · ' + node.scope : ''} · ${node.id}）`);
-  }
-  lines.push('');
-  lines.push('## 本轮改动');
-  lines.push('');
-  if (!changed.length) lines.push('（无）');
-  for (const node of changed) lines.push(`- ${node.title}（${node.statusLabel} · ${node.id}）`);
-  lines.push('');
-  lines.push('## 下一步');
-  lines.push('');
-  lines.push('（待补）');
-  return lines.join('\n') + '\n';
-}
-
-/**
- * 工作区收尾：
- *   done   → 写一条「已完成」的看板记录
- *   todo   → 写一条「待办」的看板记录
- *   shelve → 存成一篇 md 文档，不进看板
- */
-/**
- * 刷新中心卡：不调模型、不经对话通道，直接从"这个工作区的关联卡片"里按时间排出来拼一段。
- * 之前走 agent.followup 会以用户消息的形式漏到对话里，那条路封掉了。
- */
-/** 机械摘要：关联卡片按时间排。模型没开或失败时用它兜底。 */
-
-
-
-/**
- * 调一次模型；失败只回原因，不抛。messages 就是 OpenAI 那套 { role, content }。
- * maxTokens 要按用途给：压摘要照 DSH 给到 headroom（65536），写卡片几千就够。
- */
-async function callModel({ base, model, key, messages, timeoutMs, maxTokens }) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs || 30000);
-  try {
-    const response = await fetch(base.replace(/\/$/, '') + '/chat/completions', {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: 'Bearer ' + key },
-      body: JSON.stringify({
-        model,
-        temperature: 0.3,
-        max_tokens: Number.isFinite(maxTokens) && maxTokens > 0 ? maxTokens : 4000,
-        messages: Array.isArray(messages) ? messages : []
-      }),
-      signal: controller.signal
-    });
-    const raw = await response.text();
-    let data = null;
-    try { data = JSON.parse(raw); } catch { data = null; }
-    const choice = data && data.choices && data.choices[0] ? data.choices[0] : null;
-    const message = choice && choice.message ? choice.message : null;
-    const text = message ? String(message.content || '').trim() : '';
-    const finish = choice && choice.finish_reason ? String(choice.finish_reason) : '';
-    if (text) return { text, reason: '', finish };
-    if (!response.ok) return { text: '', reason: 'http' + response.status + ':' + raw.slice(0, 200), finish };
-    if (finish === 'length') return { text: '', reason: 'max-tokens', finish };
-    if (message && message.reasoning_content) return { text: '', reason: 'only-reasoning', finish };
-    return { text: '', reason: 'shape:' + raw.slice(0, 200), finish };
-  } catch (error) {
-    return { text: '', reason: 'exception:' + (error && error.message ? error.message : 'unknown'), finish: '' };
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-/** 取最近若干条消息拼成上下文文本。 */
-
-const OWNER_RE = /归属[：:]\s*(w-[a-z0-9]+)/i;
-
-function cardWhen(card) {
-  return String(card.createdAt || card.updatedAt || '');
-}
-
-/**
- * "这件事"的范围：先看归属到本工作区的卡和本轮改动落在哪个范围，
- * 都没有才退回收回里最靠前的几条。范围定下来，时间线就只取这个范围的卡，
- * 否则召回会把别的项目的卡混进来（之前 G14 建表、G3 工作流全混进看板的时间线）。
- */
-function workspaceScope(store, view, workspace) {
-  const id = workspace ? workspace.id : '';
-  const counts = new Map();
-  const bump = card => {
-    const scope = String((card && card.scope) || '').trim();
-    if (!scope) return;
-    counts.set(scope, (counts.get(scope) || 0) + 1);
-  };
-  if (id) {
-    for (const item of store.items.values()) {
-      if (!item || item.mergedInto || item.archived) continue;
-      const match = OWNER_RE.exec(String(item.body || ''));
-      if (match && match[1] === id) bump(item);
-    }
-  }
-  for (const card of view.changes || []) bump(card);
-  if (counts.size === 0) {
-    for (const card of (view.nodes || []).slice(0, 6)) bump(card);
-  }
-  let best = '';
-  let bestCount = 0;
-  for (const [scope, count] of counts) {
-    if (count > bestCount) { best = scope; bestCount = count; }
-  }
-  return best;
-}
-
-/**
- * 这件事的卡：同范围的 + 归属到本工作区的 + 本轮改的，去重后按时间从早到晚排。
- * 中心卡要的是"来龙去脉"，所以顺序是时间，不是相关度。
- */
-export function timelineFor(store, view, workspace) {
-  const id = workspace ? workspace.id : '';
-  const byId = new Map();
-  const push = card => {
-    if (!card || !card.id || byId.has(card.id)) return;
-    byId.set(card.id, card);
-  };
-  const scope = workspaceScope(store, view, workspace);
-  if (scope) {
-    for (const item of store.items.values()) {
-      if (!item || item.mergedInto || item.archived) continue;
-      if (String(item.scope || '').trim() === scope) push(item);
-    }
-  }
-  if (id) {
-    for (const item of store.items.values()) {
-      if (!item || item.mergedInto || item.archived) continue;
-      const match = OWNER_RE.exec(String(item.body || ''));
-      if (match && match[1] === id) push(item);
-    }
-  }
-  for (const node of view.changes || []) push(node);
-  if (byId.size === 0) {
-    for (const node of view.nodes || []) push(node);
-  }
-  const cards = [...byId.values()].sort((a, b) => cardWhen(a).localeCompare(cardWhen(b)));
-  return cards.slice(0, 60);
-}
-
-/** 「0.8.28: 修了xxx」这种是修复清单，不是设计也不是过程，别喂给模型。 */
-function isChore(card) {
-  const title = String((card && card.title) || '');
-  return (card && card.kind) === 'task' && /^0\.\d/.test(title);
-}
-
-export function timelineText(cards, includeChores) {
-  const ideas = includeChores ? cards : cards.filter(card => !isChore(card));
-  const chores = cards.length - cards.filter(card => isChore(card)).length;
-  const lines = ideas.map((card, index) => {
-    const when = cardWhen(card).slice(0, 10);
-    const state = card.statusLabel || STATUS_LABEL.get(card.status) || card.status || '';
-    const kind = card.kind === 'decision' ? '决策' : card.kind === 'pitfall' ? '坑' : card.kind === 'design' ? '设计' : '';
-    const head = [state, kind, card.scope].filter(Boolean).join(' · ');
-    const body = String(card.body || '').replace(/\s+/g, ' ').slice(0, 180);
-    return (index + 1) + '. ' + when + ' · ' + head + ' · ' + card.title + (body ? '：' + body : '');
-  }).join('\n');
-  if (!includeChores && chores > 0) {
-    return lines + '\n（另有 ' + chores + ' 次按版本号的修复，属于工程细节，没有列在这里）';
-  }
-  return lines;
 }
 
 const LF = String.fromCharCode(10);
-
-function firstColon(line) {
-  for (let i = 0; i < line.length; i += 1) {
-    if (line[i] === '：' || line[i] === ':') return i;
-  }
-  return -1;
-}
-
-/** 读「标题：…」+「内容：…」，内容可以多行。 */
-export function parseNorthStar(text) {
-  const out = { what: '', content: '' };
-  let inContent = false;
-  for (const raw of String(text || '').split(LF)) {
-    const line = raw.trim();
-    if (!line) {
-      if (inContent && out.content) out.content += LF;
-      continue;
-    }
-    const cut = firstColon(line);
-    const head = cut > 0 ? line.slice(0, cut).trim() : '';
-    if (head === '标题') { out.what = line.slice(cut + 1).trim(); inContent = false; continue; }
-    if (head === '内容') { out.content = line.slice(cut + 1).trim(); inContent = true; continue; }
-    if (inContent) out.content += (out.content ? LF : '') + line;
-  }
-  out.what = out.what.trim();
-  out.content = out.content.trim();
-  return out;
-}
 
 const SESSION_FILE = 'session.v4.jsonl.zstd';
 const ZSTD_MAGIC = [0x28, 0xb5, 0x2f, 0xfd];
@@ -1064,21 +514,6 @@ export function conversationOf(ctx, store, sessionId) {
   return { source: 'context', messages: out };
 }
 
-/** 分段工具留着给外部用；生成链路已经改成先压后写，不再按段滚。 */
-export function chunkLines(lines, perChunk) {
-  const size = Number.isFinite(perChunk) && perChunk > 0 ? perChunk : 60;
-  const chunks = [];
-  let current = [];
-  let users = 0;
-  for (const line of lines) {
-    current.push(line);
-    if (line.role === 'user') users += 1;
-    if (users >= size) { chunks.push(current); current = []; users = 0; }
-  }
-  if (current.length) chunks.push(current);
-  return chunks.length ? chunks : [[]];
-}
-
 /** 没模型时的兜底：拿这个人最早说的那句当标题，别拿最后一条（那多半是刚改的一句话）。 */
 function fallbackSeed(lines) {
   for (let i = 0; i < lines.length; i += 1) {
@@ -1087,191 +522,266 @@ function fallbackSeed(lines) {
   return '未命名工作区';
 }
 
-function renderCardDoc(what, content, now) {
-  return ['# ' + what, '', '> 草稿 · ' + now, '', content, ''].join(LF);
+/** 包戳：一次收纳的运行号，挂在事稿版本和挂接行上。 */
+function newPackId() {
+  return 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 4);
 }
 
-/** 没模型时的兜底：从摘要的「要什么」那节里拿第一句当标题。 */
-function cardFromSummary(summary) {
-  const intent = intentSection(summary);
-  if (!intent) return null;
-  const bullets = intent.split(LF).map(line => line.replace(/^[-*]\s*/, '').trim()).filter(Boolean);
-  const what = (bullets[0] || '').replace(/^["「]|["」]$/g, '').slice(0, 80);
-  if (!what) return null;
-  return { what, content: intent.slice(0, 600) };
+/** 删削读出的状态 → 看板卡状态。料里没说的不动。 */
+const CARD_STATUS = {
+  '在推进': 'in_progress', '推进': 'in_progress',
+  '搁置': 'backlog', '卡住': 'blocked', '完结': 'done'
+};
+
+/** 这个目的活卡：挂在 source.ref = 工作区/目号 上，没被取代、被并、收档的。 */
+function liveCardFor(store, workspaceId, matterId) {
+  const ref = workspaceId + '/' + matterId;
+  for (const item of store.items.values()) {
+    const src = item && item.source;
+    if (!src || src.ref !== ref) continue;
+    if (item.supersededBy || item.mergedInto || item.archived) continue;
+    return item;
+  }
+  return null;
 }
 
 /**
- * 收纳（前半段）：把本工作区的贴士压缩梳理成看板草案。
- *
- * 只生成、只落草案；不入看板库、不删贴士——那是后半段的事。
+ * 发卡器：看这次事稿的产出机械执行，不判断。
+ * 有稿没卡 → 发卡；多拐点 → supersede 换卡；否则任务段/状态变了才动。
  */
+function issueCard(store, workspaceId, matter, manuscript, result) {
+  const ref = workspaceId + '/' + matter.id;
+  const wantStatus = CARD_STATUS[manuscript.status] || '';
+  const body = String(manuscript.task || '').slice(0, 1800);
+  try {
+    const live = liveCardFor(store, workspaceId, matter.id);
+    if (!live) {
+      store.record({
+        title: matter.title, kind: 'task',
+        status: wantStatus || 'backlog',
+        scope: matter.title, body,
+        source: { type: 'matter', ref }
+      }, { by: 'ai', note: '发卡' });
+      result.cards.issued += 1;
+      return;
+    }
+    if (manuscript.newTurns) {
+      store.supersede(live.id, {
+        title: matter.title, kind: 'task',
+        status: wantStatus || 'in_progress',
+        scope: matter.title, body,
+        source: { type: 'matter', ref }
+      }, { expectedRev: live.rev, by: 'ai', note: '拐点换卡' });
+      result.cards.superseded += 1;
+      return;
+    }
+    const patch = {};
+    if (body && live.body !== body) patch.body = body;
+    if (wantStatus && live.status !== wantStatus) patch.status = wantStatus;
+    if (Object.keys(patch).length) {
+      store.update(live.id, patch, { expectedRev: live.rev, by: 'ai', note: '跟随事稿' });
+      result.cards.revised += 1;
+    }
+  } catch { /* 发卡失败不拖垮收纳——稿和台账已经落盘，卡下包再补 */ }
+}
+
+/** 助手输出截取：头尾留段中段省略。拐点证据几乎全在用户原话，助手这头截得起。 */
+function clipAssistant(text, cap = 1500) {
+  const s = String(text || '');
+  if (s.length <= cap) return s;
+  const head = Math.floor(cap / 2);
+  return s.slice(0, head) + '\n……（中段省略 ' + (s.length - cap) + ' 字）……\n' + s.slice(s.length - head);
+}
+
 /**
- * 收纳：把攒下来的贴士压成事件，有拐点的再落成看板草案。
- *
- * 一次收纳 = 若干包，一包 5000 token。每一包走三步：
- *   聚合（模型只归位） → 长编（脚本拼，不花模型） → 总结（模型找拐点、写摘要）
- *
- * 上一包的事件是下一包的前情。所以「刷新」不是另一套逻辑：把积压的几包依次喂进来，
- * 就是同一个函数跑几遍。
- *
- * 收完才销毁这一包的贴士——收纳失败时一个都不删。
+ * 长编物化：按贴士的 seq 指针回会话文件抄原文。
+ * 同一段 seq 被几条贴士指到就抄一遍——一条料进几个目的长编正是这么实现的。
+ */
+function materializeLongform(store, tips) {
+  const bySession = new Map();
+  for (const tip of tips) {
+    const src = tip && tip.source;
+    const lo = src && Number(src.seqLo), hi = src && Number(src.seqHi);
+    if (!src || !src.sessionId || !Number.isFinite(lo) || !Number.isFinite(hi)) continue;
+    const list = bySession.get(src.sessionId) || [];
+    list.push({ lo: Math.min(lo, hi), hi: Math.max(lo, hi) });
+    bySession.set(src.sessionId, list);
+  }
+  const blocks = [];
+  for (const [sessionId, ranges] of bySession) {
+    let stream = [];
+    try { stream = fullStreamFromSessionFile(store, sessionId); } catch { stream = []; }
+    if (!stream.length) continue;
+    ranges.sort((a, b) => a.lo - b.lo);
+    const merged = [];
+    for (const r of ranges) {
+      const last = merged[merged.length - 1];
+      if (last && r.lo <= last.hi) last.hi = Math.max(last.hi, r.hi);
+      else merged.push({ ...r });
+    }
+    for (const r of merged) {
+      const slice = stream.filter(m => m.seq >= r.lo && m.seq <= r.hi);
+      if (!slice.length) continue;
+      const users = slice.filter(m => m.role === 'user').map(m => m.text);
+      const ais = slice.filter(m => m.role === 'assistant').map(m => m.text);
+      const parts = ['〈seq ' + r.lo + '~' + r.hi + '〉'];
+      if (ais.length) parts.push('AI：' + clipAssistant(ais.join(LF + LF)));
+      if (users.length) parts.push('用户：' + users.join(LF + LF));
+      blocks.push(parts.join(LF));
+    }
+  }
+  return blocks.join(LF + LF);
+}
+
+/** ① 并目：模型只看目表认同义目，脚本落 mergedInto + 贴士改签。失败当没这步。 */
+async function mergeMatters(call, store, workspaceId) {
+  const rows = readMatters(store.dataDir);
+  const catalog = mattersOfWorkspace(rows, workspaceId);
+  if (catalog.length < 2) return [];
+  const out = await call({
+    system: MERGE_PROMPT,
+    user: '【事目表】' + LF + catalog.map(m => m.id + '  ' + m.title).join(LF)
+  });
+  const known = new Set(catalog.map(m => m.id));
+  const merges = parseMerge(out && out.text ? out.text : '')
+    .filter(pair => known.has(pair.keep) && known.has(pair.drop));
+  if (!merges.length) return [];
+  const tips = readTips(store.dataDir);
+  for (const { keep, drop } of merges) {
+    const marked = markMatterMerged(store.dataDir, rows, drop, keep);
+    if (!marked) continue;
+    rows.push(marked);
+    retagTips(store.dataDir, tips.filter(t => t.mu === drop).map(t => t.id), keep);
+    for (const tip of tips) if (tip.mu === drop) tip.mu = keep;
+  }
+  return merges;
+}
+
+/**
+ * 收纳：并目 → 分组挂料 → 长编物化 → 逐目删削 → 落盘 → 销毁。
+ * 发卡器尾随：看事稿的产出机械干活。
+ * 挂接台账只在删削成功的目上落行——失败的目贴士还活着，下包重收。
  */
 async function consolidateInner(ctx, store, args, settings) {
   const sessionId = typeof args.sessionId === 'string' ? args.sessionId : '';
   if (!sessionId) throw new BoardError('NO_SESSION', '缺少会话 id');
-
-  // 这一轮刚收的贴士也要带上，否则点快一点就漏了最后这一轮
-  await settleHarvest(sessionId, 20000);
-
   const print = workspaceFingerprint(ctx, sessionId, store);
-  const workspace = ensureWorkspace(store, sessionId, print, 'consolidate');
-  const tips = tipsOfWorkspace(readTips(store.dataDir), workspace.id, workspace.sessions)
-    .slice()
-    .sort((a, b) => String(a.time || '').localeCompare(String(b.time || '')));
-  if (!tips.length) throw new BoardError('NO_TIPS', '这个工作区还没有贴士，没什么可收纳的');
+  const workspace = resolveWorkspace(store.dataDir, sessionId, print.hash, print.hint);
+  if (!workspace) throw new BoardError('NO_WORKSPACE', '没有这个工作区');
 
-  if (!settings || settings.workspaceSummaryModel === false) throw new BoardError('NO_MODEL', '没开模型，收纳需要模型');
+  const tips = tipsOfWorkspace(readTips(store.dataDir), workspace.id, workspace.sessions);
+  if (!tips.length) throw new BoardError('NO_TIPS', '没有可收的贴士');
+
+  // 并目和删削都要模型；拿不到就收不动，明说
+  const useModel = !settings || settings.workspaceSummaryModel !== false;
   const credentials = ctx.get('credentials');
   const resolved = credentials && typeof credentials.resolve === 'function'
-    ? await credentials.resolve('DEEPSEEK_API_KEY')
-    : null;
+    ? await credentials.resolve('DEEPSEEK_API_KEY') : null;
   const key = resolved && resolved.value ? String(resolved.value) : '';
-  if (!key) throw new BoardError('NO_KEY', '拿不到 DeepSeek 凭证，收纳需要模型');
+  if (!useModel || !key) throw new BoardError('NO_KEY', '收纳要调模型，拿不到 key');
+  const base = (settings && settings.workspaceSummaryBaseUrl) || 'https://api.deepseek.com';
+  const model = (settings && settings.workspaceSummaryModelName) || 'deepseek-chat';
+  const call = input => callModel({
+    base, model, key, timeoutMs: 300000, maxTokens: 8000,
+    messages: [{ role: 'system', content: input.system }, { role: 'user', content: input.user }]
+  });
 
-  const base = settings.workspaceSummaryBaseUrl || 'https://api.deepseek.com';
-  const model = settings.workspaceSummaryModelName || 'deepseek-chat';
-
-  const packs = planPacks(tips, PACK_BUDGET, text => estimateTokens(text));
-  // 断代之后，前文从断代处起算：只读当前这一代的事件，旧朝的不串过来
-  const epoch = Number.isFinite(Number(workspace.epoch)) ? Number(workspace.epoch) : 1;
-  let events = readEvents(store.dataDir, workspace.id, { epoch });
-  const done = [];
-  const removed = [];
-
-  for (const pack of packs) {
-    // 1 聚合：这一包的每条贴士归到哪件事
-    const assignOut = await callModel({
-      base, model, key, timeoutMs: 300000, maxTokens: 32000,
-      messages: [
-        { role: 'system', content: ASSIGN_PROMPT },
-        { role: 'user', content: buildAssignMaterial(events, pack.tips, {
-          what: workspace.what || workspace.title || '',
-          content: workspace.content || workspace.summary || ''
-        }) }
-      ]
-    });
-    if (!assignOut.text) throw new BoardError('EMPTY', '聚合没给出结果：' + (assignOut.reason || 'unknown'));
-    const assign = parseAssign(assignOut.text, pack.tips.length);
-    if (!assign.size) throw new BoardError('SHAPE', '聚合结果解析不出来：' + String(assignOut.text).slice(0, 160));
-
-    // 2 长编：按归属分组、组内按时间排。纯脚本。
-    const planned = planAssignments(assign, pack.tips, events, known => nextEventId(known));
-    const touched = planned.long.slice();
-
-    // 3 总结：找新增拐点、写现状摘要
-    const summaryOut = await callModel({
-      base, model, key, timeoutMs: 300000, maxTokens: 32000,
-      messages: [
-        { role: 'system', content: SUMMARY_PROMPT },
-        { role: 'user', content: buildSummaryMaterial(
-          events.filter(event => touched.some(item => item.id === event.id)),
-          touched
-        ) }
-      ]
-    });
-    if (!summaryOut.text) throw new BoardError('EMPTY', '总结没给出结果：' + (summaryOut.reason || 'unknown'));
-    const summary = parseSummary(summaryOut.text);
-    // 这一段什么都没解出来，就别往下走——后面要销毁贴士，宁可中断也不能白扔
-    const useful = touched.filter(item => {
-      const got = summary.get(item.id);
-      return got && (String(got.summary || '').trim() || (got.turns || []).length);
-    });
-    if (!useful.length) throw new BoardError('SHAPE', '总结结果解析不出来：' + String(summaryOut.text).slice(0, 160));
-
-    // 落盘：新建的、以及这一包拿到材料的老事件，各写一条新版本
-    const createdIds = new Set(planned.created.map(item => item.id));
-    const now = new Date().toISOString();
-    const next = [];
-    for (const item of touched) {
-      const patch = summary.get(item.id) || {};
-      const current = events.find(event => event.id === item.id) || null;
-      const merged = mergeEvent(current, {
-        id: item.id,
-        order: current ? current.order : (events.length + next.length + 1),
-        title: item.title,
-        summary: patch.summary || '',
-        turns: patch.turns || [],
-      });
-      const record = appendEvent(store.dataDir, {
-        workspaceId: workspace.id,
-        epoch,
-        id: merged.id,
-        order: merged.order,
-        title: merged.title,
-        summary: merged.summary,
-        turns: merged.turns,
-        rev: merged.rev,
-        time: now,
-        by: 'consolidate'
-      });
-      next.push({ ...merged, order: record.order, rev: record.rev });
-    }
-
-    events = events
-      .filter(event => !next.some(item => item.id === event.id))
-      .concat(next)
-      .sort((a, b) => (a.order - b.order) || String(a.id).localeCompare(String(b.id)));
-
-    done.push({
-      tips: pack.tips.length,
-      tokens: pack.tokens,
-      span: [
-        timeStamp(pack.tips[0] && pack.tips[0].time),
-        timeStamp(pack.tips[pack.tips.length - 1] && pack.tips[pack.tips.length - 1].time)
-      ],
-      assigned: assign.size,
-      events: touched.length,
-      created: [...createdIds].length,
-      turns: touched.reduce((n, item) => n + (((summary.get(item.id) || {}).turns) || []).length, 0)
-    });
-    for (const tip of pack.tips) removed.push(tip.id);
-  }
-
-  // 看板草案：有拐点的事件才成条。旧的待确认草案作废，只留最新这一份。
-  for (const draft of readConsolidations(store.dataDir)) {
-    if (draft.workspaceId !== workspace.id || draft.status !== 'pending') continue;
-    appendConsolidation(store.dataDir, { ...draft, status: 'superseded' });
-  }
-  const entries = eventsToDraftEntries(events);
-  const draft = entries.length
-    ? appendConsolidation(store.dataDir, {
-      workspaceId: workspace.id,
-      sessionId,
-      status: 'pending',
-      source: {
-        packs: done.length,
-        tips: removed.length,
-        events: events.length,
-        model
-      },
-      entries
-    })
-    : null;
-
-  // 收完了才销毁。到这儿事件和摘要已经落盘，贴士留着只会被下一包再收一遍。
-  const killed = removeTips(store.dataDir, removed);
-
-  return {
-    ok: true,
-    packs: done,
-    events: events.length,
-    turns: events.reduce((n, event) => n + (event.turns || []).length, 0),
-    draft,
-    entries: entries.length,
-    tips: removed.length,
-    removed: killed
+  const pack = newPackId();
+  const result = {
+    pack, merged: [], revised: [], splits: [], failed: [],
+    destroyed: 0, kept: 0,
+    cards: { issued: 0, superseded: 0, revised: 0 }
   };
+
+  // ① 并目
+  try { result.merged = await mergeMatters(call, store, workspace.id); } catch { /* 不阻塞 */ }
+
+  // ② 分组：贴士按签归目；签解析不到活目的，当场给立个目（没有杂俎，不许丢料）
+  const matterRows = readMatters(store.dataDir);
+  const byMatter = new Map(mattersOfWorkspace(matterRows, workspace.id).map(m => [m.id, m]));
+  const queue = [];
+  const groupOf = new Map();
+  const push = (matterId, tip) => {
+    const list = groupOf.get(matterId) || [];
+    list.push(tip);
+    groupOf.set(matterId, list);
+  };
+  for (const tip of tips) {
+    const mu = resolveMatterId(matterRows, tip.mu);
+    if (byMatter.has(mu)) { push(mu, tip); continue; }
+    const created = appendMatter(store.dataDir, { workspaceId: workspace.id, title: String(tip.text || '').slice(0, 40) });
+    if (!created) { result.kept += 1; continue; }
+    byMatter.set(created.id, created);
+    matterRows.push(created);
+    retagTips(store.dataDir, [tip.id], created.id);
+    push(created.id, tip);
+  }
+  for (const [matterId, group] of groupOf) queue.push({ matterId, tips: group });
+
+  // ③④⑤ 逐目删削；拆目长出的新目进队尾
+  const seen = new Set();
+  while (queue.length) {
+    const job = queue.shift();
+    const matter = byMatter.get(job.matterId);
+    if (!matter || seen.has(job.matterId)) continue;
+    seen.add(job.matterId);
+    try {
+      const material = materializeLongform(store, job.tips);
+      if (!material.trim()) { result.failed.push({ matterId: job.matterId, why: 'no-material' }); continue; }
+      const old = manuscriptOf(readManuscripts(store.dataDir), workspace.id, job.matterId);
+      const out = await call({ system: REVISE_PROMPT, user: reviseInput(matter, old, material) });
+      const rev = parseRevision(out && out.text ? out.text : '');
+      if (!rev.ok) { result.failed.push({ matterId: job.matterId, why: 'parse' }); continue; }
+
+      // 拆目：被指认的 seq 段分去新目——贴士改签、新目进队重收；料可共享不劈开
+      let left = job.tips;
+      for (const split of rev.splits.slice(0, 3)) {
+        const inRanges = tip => {
+          const lo = Number(tip.source && tip.source.seqLo), hi = Number(tip.source && tip.source.seqHi);
+          if (!Number.isFinite(lo) || !Number.isFinite(hi)) return false;
+          return split.ranges.some(([a, b]) => lo <= b && hi >= a);
+        };
+        const created = appendMatter(store.dataDir, { workspaceId: workspace.id, title: split.title });
+        if (!created) continue;
+        byMatter.set(created.id, created);
+        matterRows.push(created);
+        const moved = split.ranges.length ? left.filter(inRanges) : [];
+        left = left.filter(t => !moved.includes(t));
+        if (moved.length) {
+          retagTips(store.dataDir, moved.map(t => t.id), created.id);
+          queue.push({ matterId: created.id, tips: moved });
+        }
+        result.splits.push({ from: job.matterId, to: created.id, title: split.title, tips: moved.length });
+      }
+      if (!left.length) continue; // 料全分出去了，这个目这包没稿可写
+
+      // 落盘：挂接行（只有成功的目才落）+ 事稿新版本
+      appendLinks(store.dataDir, left.map(tip => ({
+        matterId: job.matterId, workspaceId: workspace.id, pack,
+        sessionId: tip.source && tip.source.sessionId,
+        seqLo: tip.source && tip.source.seqLo, seqHi: tip.source && tip.source.seqHi,
+        tipId: tip.id
+      })));
+      const manuscript = appendManuscript(store.dataDir, {
+        matterId: job.matterId, workspaceId: workspace.id,
+        rev: (old ? old.rev : 0) + 1,
+        summary: rev.summary || (old ? old.summary : ''),
+        task: rev.task || (old ? old.task : ''),
+        status: rev.status || (old ? old.status : ''),
+        turns: [...(old ? old.turns : []), ...rev.turns],
+        pack
+      });
+      result.revised.push(job.matterId);
+      issueCard(store, workspace.id, matter, {
+        task: manuscript.task, status: manuscript.status, newTurns: rev.turns.length > 0
+      }, result);
+      // 销毁：这个目进了长编的贴士走
+      result.destroyed += removeTips(store.dataDir, left.map(t => t.id));
+    } catch (error) {
+      result.failed.push({ matterId: job.matterId, why: error && error.message ? error.message : 'unknown' });
+    }
+  }
+  return result;
 }
 
 /** 收纳：排进这个会话的队，跟定纲串起来，不并发。 */
@@ -1285,160 +795,27 @@ async function summarizeInner(ctx, store, turnState, args, settings) {
   const sessionId = typeof args.sessionId === 'string' ? args.sessionId : '';
   if (!sessionId) throw new BoardError('NO_SESSION', '缺少会话 id');
 
-  // 刷新要带着最后一轮的贴士一起更新：先等这一轮收完，再算圈。
+  // 刷新要带着最后一轮的贴士一起更新：先等这一轮收完，再收目。
   await settleHarvest(sessionId, 20000);
 
   const print = workspaceFingerprint(ctx, sessionId, store);
-  const workspace = resolveWorkspace(store.dataDir, sessionId, print.hash, print.hint);
-  const conversation = conversationOf(ctx, store, sessionId);
-  const lines = conversation.messages;
-  if (!lines.length) throw new BoardError('NO_MESSAGES', '这段对话还没法读出内容');
+  let workspace = resolveWorkspace(store.dataDir, sessionId, print.hash, print.hint);
+  if (!workspace) workspace = ensureWorkspace(store, sessionId, print, 'refresh');
 
-  // 增量：会话文件只追加，seq 单调往上。只处理「满 10 条用户消息」的片，
-  // 不满的那一截先留着，等下次有新消息再一起算。
-  const cached = readSummary(store.dataDir, sessionId);
-  const sameSource = Boolean(cached && cached.source === conversation.source);
-  const cursor = sameSource && Number.isFinite(Number(cached.cursorSeq)) ? Number(cached.cursorSeq) : -1;
-  const fresh = lines.filter(line => (Number(line.seq) || 0) > cursor);
-
-  const useModel = !settings || settings.workspaceSummaryModel !== false;
-  let anchorText = sameSource && cached && cached.anchor ? String(cached.anchor) : '';
-  // 旧版本可能把「没变」本身存成了锚，这种缓存不能要，得重新定。
-  if (anchorText && isUnchangedText(anchorText)) anchorText = '';
-  let via = anchorText ? 'cache' : 'local';
-  let reason = '';
-  let slicesDone = 0;
-  let changedSlices = 0;
-  let steps = sameSource && cached && Array.isArray(cached.steps) ? cached.steps.slice() : [];
-  let lastSeq = cursor;
-  let reused = Boolean(anchorText) && fresh.length === 0;
-
-  let key = '';
-  const base = (settings && settings.workspaceSummaryBaseUrl) || 'https://api.deepseek.com';
-  const model = (settings && settings.workspaceSummaryModelName) || 'deepseek-chat';
-
-  if (useModel) {
-    const credentials = ctx.get('credentials');
-    const resolved = credentials && typeof credentials.resolve === 'function'
-      ? await credentials.resolve('DEEPSEEK_API_KEY')
-      : null;
-    key = resolved && resolved.value ? String(resolved.value) : '';
-    if (!credentials) reason = 'no-credentials-service';
-    else if (!resolved) reason = 'no-credential-record';
-    else if (!key) reason = 'empty-key';
+  // 门面：人没填过标题就拿第一句用户话顶上——一句话的标签，不值得调模型。
+  if (!String(workspace.what || workspace.title || '').trim()) {
+    const conversation = conversationOf(ctx, store, sessionId);
+    const what = fallbackSeed(conversation.messages);
+    workspace = {
+      ...workspace, what, title: what.slice(0, 60),
+      updatedAt: new Date().toISOString(), rev: (workspace.rev || 1) + 1
+    };
+    appendWorkspace(store.dataDir, workspace);
   }
 
-  // 有满片就推进锚。还没定过锚的时候不挑片——手上有什么就先定一个，
-  // 否则新对话在攒满 10 条用户消息之前永远没有中心卡。
-  if (useModel && key && fresh.length) {
-    try {
-      const { slices } = sliceByUsers(fresh, SLICE_USERS);
-      const usable = slices.length ? slices : (anchorText ? [] : [fresh]);
-      if (usable.length) {
-        const folded = await foldAnchor({
-          prior: anchorText,
-          slices: usable,
-          call: input => callModel({
-            base, model, key, timeoutMs: 300000, maxTokens: 8000,
-            messages: [{ role: 'system', content: input.system }, { role: 'user', content: input.user }]
-          })
-        });
-        slicesDone = usable.length;
-        changedSlices = folded.steps.filter(step => step.changed).length;
-        steps = steps.concat(folded.steps);
-        if (folded.ok) {
-          anchorText = folded.anchor;
-          via = 'model';
-          reason = '';
-          reused = false;
-          lastSeq = usable[usable.length - 1].reduce((max, m) => Math.max(max, Number(m.seq) || 0), lastSeq);
-          writeSummary(store.dataDir, sessionId, {
-            sessionId,
-            workspaceId: workspace ? workspace.id : '',
-            source: conversation.source,
-            cursorSeq: lastSeq,
-            anchor: anchorText,
-            steps
-          });
-        } else {
-          reason = 'anchor:' + folded.reason;
-        }
-      }
-    } catch (error) {
-      reason = 'anchor-exception:' + (error && error.message ? error.message : 'unknown');
-    }
-  }
-
-  // 锚本身就是中心卡：标题 + 内容，不再多写一次
-  let state = null;
-  let cardVia = 'local';
-  if (anchorText) {
-    const parsed = parseNorthStar(anchorText);
-    if (parsed.what) { state = parsed; cardVia = via === 'local' ? 'cache' : via; }
-  }
-  if (!state && cached && cached.summary) state = cardFromSummary(cached.summary);
-  // 什么都没做也说清楚为什么，别让界面报「未知原因」
-  if (!reason && !state && useModel && key && !fresh.length) reason = 'no-new-messages';
-  if (!reason && !state && useModel && key && fresh.length && !anchorText) reason = 'anchor-empty';
-
-  const now = new Date().toISOString();
-
-  // 生成失败时：已有北极星就原样保留，不拿垃圾覆盖它
-  if (!state) {
-    if (workspace && workspace.what) {
-      return {
-        ok: true, id: workspace.id, what: workspace.what, content: workspace.content || '',
-        via: 'local', card: 'local', reason, kept: true, reused
-      };
-    }
-    state = { what: fallbackSeed(lines), content: '' };
-    via = 'local';
-    cardVia = 'local';
-  }
-
-  const docId = (workspace && workspace.docId)
-    ? workspace.docId
-    : 'd-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-  const body = renderCardDoc(state.what, state.content, now);
-  // 改朝换代：标题变了才算换了目标。只改内容算修史，不算换朝。
-  // 换朝之后前文从断代处起算，旧朝事件不并进新朝。
-  const prevEpoch = workspace && Number.isFinite(Number(workspace.epoch)) ? Number(workspace.epoch) : 1;
-  const titleChanged = Boolean(
-    workspace && String(workspace.what || '').trim()
-    && String(state.what || '').trim()
-    && String(workspace.what).trim() !== String(state.what).trim()
-  );
-  const epoch = titleChanged ? prevEpoch + 1 : prevEpoch;
-  const record = {
-    ...(workspace || {}),
-    id: workspace ? workspace.id : newWorkspaceId(),
-    sessions: workspace ? workspace.sessions : [sessionId],
-    fingerprint: workspace && workspace.fingerprint ? workspace.fingerprint : print.hash,
-    fingerprintHint: workspace && workspace.fingerprintHint ? workspace.fingerprintHint : print.hint,
-    epoch,
-    what: state.what,
-    content: state.content,
-    title: state.what.slice(0, 60),
-    summary: state.content,
-    state: 'draft',
-    docId,
-    rev: workspace ? (workspace.rev || 1) + 1 : 1,
-    createdAt: workspace ? workspace.createdAt : now,
-    updatedAt: now
-  };
-  writeDocFile(store.dataDir, docId, body);
-  if (!workspace) {
-    appendDocIndex(store.dataDir, {
-      v: 1, id: docId, title: record.title, sessionId, time: now, bytes: body.length, state: 'draft', note: '工作区草稿'
-    });
-  }
-  appendWorkspace(store.dataDir, record);
-
-  // 刷新是手动的那个入口：除了重算中心卡，还负责把积压的贴士全部收完。
-  // 正常对话里收纳是攒满一包自己跑；刷新是把「一次一包」连着跑几遍，走的还是同一个函数。
+  // 刷新 = 手动收一包：跟自动收纳走同一个函数。
   let consolidated = null;
   try {
-    // 定纲已经跑完，这里接着收目：新朝的事件就此起算
     consolidated = await consolidateInner(ctx, store, { sessionId }, settings);
   } catch (error) {
     // 没贴士可收是正常情况，不当失败
@@ -1446,13 +823,12 @@ async function summarizeInner(ctx, store, turnState, args, settings) {
   }
 
   return {
-    ok: true, id: record.id, what: state.what, content: state.content, via, card: cardVia, reason,
-    slices: slicesDone, changed: changedSlices, cursorSeq: lastSeq, reused,
-    epoch, epochChanged: Boolean(titleChanged), consolidated
+    ok: true, id: workspace.id, what: workspace.what || workspace.title || '',
+    content: workspace.content || '', consolidated
   };
 }
 
-/** 刷新：排进这个会话的队，先定纲再收目；两队任务跑完才回前端。 */
+/** 刷新：排进这个会话的队；收贴士和收纳串行，不并发。 */
 export async function summarizeWorkspace(ctx, store, turnState, args, settings) {
   const sessionId = typeof args.sessionId === 'string' ? args.sessionId : '';
   if (!sessionId) throw new BoardError('NO_SESSION', '缺少会话 id');
@@ -1479,53 +855,8 @@ export function saveWorkspace(ctx, store, args) {
   const summary = content;
   const title = what.slice(0, 60);
   const now = new Date().toISOString();
-  const docId = workspace.docId || '';
-  const body = renderCardDoc(what, content, now);
-  if (docId) writeDocFile(store.dataDir, docId, body);
-  if (docId) {
-    appendDocIndex(store.dataDir, {
-      v: 1, id: docId, title,
-      sessionId: (Array.isArray(workspace.sessions) && workspace.sessions[0]) || sessionId,
-      time: now, bytes: summary.length, state: 'draft', note: '工作区草稿'
-    });
-  }
-  appendWorkspace(store.dataDir, { ...workspace, what, content, title, summary, docId, updatedAt: now, rev: (workspace.rev || 1) + 1 });
-  return { ok: true, id: workspace.id, what, content, docId, updatedAt: now };
-}
-
-export function closeWorkspace(ctx, store, turnState, args, settings) {
-  const sessionId = typeof args.sessionId === 'string' ? args.sessionId : '';
-  const mode = args.mode === 'shelve' ? 'shelve' : args.mode === 'todo' ? 'todo' : 'done';
-  const view = workspaceView(ctx, store, turnState, { sessionId, messageId: args.messageId }, settings);
-  const topic = String(view.topic || '').trim() || '未命名工作区';
-  const title = topic.slice(0, 60);
-  const related = (view.nodes || []).filter(Boolean);
-  const changed = related.filter(node => node.changed);
-
-  if (mode === 'shelve') {
-    const id = `d-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
-    const bytes = writeDocFile(store.dataDir, id, renderDoc({ title, view, related, changed }));
-    const entry = {
-      v: 1,
-      id,
-      title,
-      sessionId,
-      time: new Date().toISOString(),
-      bytes,
-      note: '搁置'
-    };
-    appendDocIndex(store.dataDir, entry);
-    return { mode, doc: entry };
-  }
-
-  const item = store.record({
-    title,
-    kind: 'task',
-    scope: pickScope(changed) || pickScope(related) || '',
-    body: renderRecord({ related, changed }),
-    status: mode === 'todo' ? 'todo' : 'done'
-  }, { by: 'human', note: mode === 'todo' ? '工作区收尾：转待办' : '工作区收尾：完结' });
-  return { mode, item: publicItem(item) };
+  appendWorkspace(store.dataDir, { ...workspace, what, content, title, summary, updatedAt: now, rev: (workspace.rev || 1) + 1 });
+  return { ok: true, id: workspace.id, what, content, updatedAt: now };
 }
 
 /**
@@ -1535,13 +866,9 @@ export function closeWorkspace(ctx, store, turnState, args, settings) {
 const harvestInFlight = new Map();
 
 /**
- * 同一个会话的「定纲」和「收目」排成一条队，一件一件来。
- *
- * 为什么必须排队而不是各跑各的：收纳要拿中心卡当纲，而中心卡可能改朝换代。
- * 两边并行的话，收纳跑到一半纲换了，那批事件就落在旧朝下面——正是要防的不同频。
- *
- * 为什么不是「一次做完」：定纲和收目是两件事，各自要跑好几个来回，
- * 合在一起失败时说不清是谁坏，也没法只重跑一件。
+ * 同一个会话的活排成一条队，一件一件来。
+ * 收贴士、收纳、刷新都会写台账，并发着写就说不清谁先谁后——
+ * 排队让失败也说得清是哪一件坏的，还能只重跑一件。
  */
 const pipeline = new Map();
 
@@ -1615,10 +942,10 @@ function fullStreamFromSessionFile(store, sessionId) {
       if (isRuntimeOnly(body)) continue;
       const clean = String(cleanUserText(body)).trim();
       if (!clean) continue;
-      out.push({ role: 'user', text: clean });
+      out.push({ role: 'user', seq: Number(rec.seq) || 0, text: clean });
       continue;
     }
-    out.push({ role: 'assistant', text: body });
+    out.push({ role: 'assistant', seq: Number(rec.seq) || 0, text: body });
   }
   return out;
 }
@@ -1674,22 +1001,70 @@ function pendingPair(store, session, event) {
     if (!item || !item.text) continue;
     if (item.role === 'user') {
       if (phase === 1) break;
-      users.unshift(item.text);
+      users.unshift(item);
       continue;
     }
     phase = 1;
-    assistants.unshift(item.text);
+    assistants.unshift(item);
   }
-  return { assistant: assistants.join(LF + LF), user: users.join(LF + LF) };
+  // seq 指针：盖住「上一段助手 + 这几句用户话」整个区间；读不到 seq（内存兜底）就留 null
+  const seqLo = Number((assistants[0] || users[0] || {}).seq) || null;
+  const seqHi = Number((users[users.length - 1] || {}).seq) || null;
+  return {
+    assistant: assistants.map(item => item.text).join(LF + LF),
+    user: users.map(item => item.text).join(LF + LF),
+    seqLo,
+    seqHi
+  };
 }
 
 /**
- * 一轮结束（这里是收到用户消息那一刻），把这一对浓缩成贴士。
- *
- * 不设排除项：写的时候不筛，用的时候才筛。被否掉的方案也要记——AI 没有潜台词理解力，
- * 不带理由它下次会重提。失败一律静默，但要留排查记录。
+ * 调一次模型；失败只回原因，不抛。messages 就是 OpenAI 那套 { role, content }。
+ * maxTokens 要按用途给：压摘要照 DSH 给到 headroom（65536），写卡片几千就够。
  */
-async function harvestTips(ctx, store, settings, sessionId, workspaceId, pair, startedAt) {
+async function callModel({ base, model, key, messages, timeoutMs, maxTokens }) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs || 30000);
+  try {
+    const response = await fetch(base.replace(/\/$/, '') + '/chat/completions', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: 'Bearer ' + key },
+      body: JSON.stringify({
+        model,
+        temperature: 0.3,
+        max_tokens: Number.isFinite(maxTokens) && maxTokens > 0 ? maxTokens : 4000,
+        messages: Array.isArray(messages) ? messages : []
+      }),
+      signal: controller.signal
+    });
+    const raw = await response.text();
+    let data = null;
+    try { data = JSON.parse(raw); } catch { data = null; }
+    const choice = data && data.choices && data.choices[0] ? data.choices[0] : null;
+    const message = choice && choice.message ? choice.message : null;
+    const text = message ? String(message.content || '').trim() : '';
+    const finish = choice && choice.finish_reason ? String(choice.finish_reason) : '';
+    if (text) return { text, reason: '', finish };
+    if (!response.ok) return { text: '', reason: 'http' + response.status + ':' + raw.slice(0, 200), finish };
+    if (finish === 'length') return { text: '', reason: 'max-tokens', finish };
+    if (message && message.reasoning_content) return { text: '', reason: 'only-reasoning', finish };
+    return { text: '', reason: 'shape:' + raw.slice(0, 200), finish };
+  } catch (error) {
+    return { text: '', reason: 'exception:' + (error && error.message ? error.message : 'unknown'), finish: '' };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * 一轮结束（这里是收到用户消息那一刻），把这一对记成带签贴士。
+ *
+ * 贴士出生带签：事目表摆在上下文里，模型照抄目号；写「新|标题|…」的当场发号，
+ * 下一轮就能直接挂它。不设排除项：宁繁勿略，被否掉的方案也要记。
+ * 失败一律静默，但要留排查记录。
+ */
+async function harvestTips(ctx, store, settings, sessionId, workspace, pair, startedAt) {
+  const workspaceId = workspace && workspace.id;
   const trace = (stage, extra) => {
     try {
       fs.mkdirSync(store.dataDir, { recursive: true });
@@ -1706,7 +1081,6 @@ async function harvestTips(ctx, store, settings, sessionId, workspaceId, pair, s
     const assistant = String((pair && pair.assistant) || '').trim();
     trace('start', { userChars: user.length, assistantChars: assistant.length });
     if (!user) { trace('skip', { why: 'no-user' }); return; }
-    if (user.length + assistant.length < 20) { trace('skip', { why: 'too-short' }); return; }
     if (!workspaceId) { trace('skip', { why: 'no-workspace' }); return; }
     if (settings && settings.workspaceTipsModel === false) { trace('skip', { why: 'disabled' }); return; }
 
@@ -1717,30 +1091,68 @@ async function harvestTips(ctx, store, settings, sessionId, workspaceId, pair, s
     const key = resolved && resolved.value ? String(resolved.value) : '';
     if (!key) { trace('skip', { why: 'no-key' }); return; }
 
+    // 事目表进上下文：贴签就是照着这张表抄号。一般十几行，全量给。
+    const matterRows = readMatters(store.dataDir);
+    const catalog = mattersOfWorkspace(matterRows, workspaceId);
+    const catalogText = catalog.length
+      ? catalog.map(m => m.id + '  ' + m.title).join(LF)
+      : '（空——还没有认出来的事，这一轮记的全是新事）';
+
     const base = settings.workspaceSummaryBaseUrl || 'https://api.deepseek.com';
     const model = settings.workspaceSummaryModelName || 'deepseek-chat';
     const out = await callModel({
       base, model, key, timeoutMs: 300000, maxTokens: 8000,
       messages: [
         { role: 'system', content: TIP_PROMPT },
-        { role: 'user', content: ['助手上一轮说：', assistant || '（这是第一轮，还没有助手的回复）', '', '用户这一轮回复：', user].join(LF) }
+        { role: 'user', content: [
+          '【已经有的事】', catalogText, '',
+          '【上一轮助手说的】', assistant || '（这是第一轮，还没有助手的回复）', '',
+          '【这一轮用户说的】', user
+        ].join(LF) }
       ]
     });
     if (!out.text) { trace('skip', { why: 'empty-model', reason: out.reason }); return; }
 
     const tips = parseTips(out.text);
-    for (const text of tips) {
+    if (!tips.length) { trace('skip', { why: 'parse-empty' }); return; }
+
+    const known = new Set(catalog.map(m => m.id));
+    const turnStartedAt = new Date(startedAt || Date.now()).toISOString();
+    let written = 0;
+    for (const tip of tips) {
+      let mu = tip.mu;
+      // 写了「杂」、或签了目表上不存在的号——一律按新目收，没有兜底筐
+      if (mu === 'zu' || (/^e\d+$/.test(mu) && !known.has(mu))) {
+        mu = 'new';
+        if (!tip.newMu) tip.newMu = String(tip.text || '').slice(0, 40);
+      }
+      // 新目当场发号；标题撞了直接改写成被撞的号——目表是活表
+      if (mu === 'new') {
+        const hit = matterByTitle(matterRows, workspaceId, tip.newMu);
+        if (hit) {
+          mu = hit;
+        } else {
+          const created = appendMatter(store.dataDir, { workspaceId, title: tip.newMu });
+          if (created) { mu = created.id; known.add(mu); matterRows.push(created); }
+          else continue;
+        }
+      }
       appendTip(store.dataDir, {
-        text,
+        text: tip.text,
+        mu,
+        newMu: tip.newMu,
         workspaceId,
         time: new Date().toISOString(),
         source: {
           sessionId,
-          turnStartedAt: new Date(startedAt || Date.now()).toISOString()
+          turnStartedAt,
+          seqLo: pair.seqLo ?? null,
+          seqHi: pair.seqHi ?? null
         }
       });
+      written += 1;
     }
-    trace('done', { tips: tips.length });
+    trace('done', { tips: written });
   } catch (error) {
     trace('error', { message: error && error.message ? error.message : 'unknown' });
   }
@@ -1760,91 +1172,10 @@ async function settleHarvest(sessionId, ms) {
   }
 }
 
-/** 记录每轮起点、最后一条助手消息，轮末算改动、顺便收贴士。 */
+/** 记每轮起点：贴士的 source.turnStartedAt 用它。 */
 function trackTurn(store, turnState, session, event) {
-  if (!session || !event) return;
-  const sessionId = session.id;
-  if (event.type === 'user/message') {
-    const body = textOfContent((event.data && event.data.content) || (event.data && event.data.message && event.data.message.content));
-    const clean = body && !isRuntimeOnly(body) ? String(cleanUserText(body)).trim() : '';
-    turnState.set(sessionId, { startTime: Date.now(), lastAssistantId: '', changes: [], userText: clean, assistantText: '' });
-    return;
-  }
-  if (event.type === 'assistant/message') {
-    const state = turnState.get(sessionId) || { startTime: Date.now(), lastAssistantId: '', changes: [], userText: '', assistantText: '' };
-    const message = event.data && event.data.message;
-    state.lastAssistantId = message && message.id ? message.id : state.lastAssistantId;
-    const body = textOfContent(message && message.content);
-    if (body) state.assistantText = (state.assistantText ? state.assistantText + '\n' : '') + String(body).trim();
-    turnState.set(sessionId, state);
-    return;
-  }
-  if (event.type === 'turn/end') {
-    const state = turnState.get(sessionId) || { startTime: Date.now(), lastAssistantId: '', changes: [], userText: '', assistantText: '' };
-    state.changes = collectChanges(store, state.startTime);
-    state.endedAt = Date.now();
-    turnState.set(sessionId, state);
-    if (turnState.size > 60) {
-      const oldest = turnState.keys().next().value;
-      if (oldest !== sessionId) turnState.delete(oldest);
-    }
-  }
-}
-
-/** 找出这轮（起点之后）改过的条目，附上上一版状态供回滚。 */
-export function collectChanges(store, since) {
-  const out = [];
-  for (const [id, item] of store.items) {
-    const meta = store.meta.get(id);
-    const time = meta ? Date.parse(meta.time) : NaN;
-    if (!Number.isFinite(time) || time < since) continue;
-    const created = Date.parse(item.createdAt) >= since;
-    let previousRev = null;
-    let from = null;
-    if (!created) {
-      previousRev = item.rev - 1;
-      try {
-        const prev = previousRev > 0 ? store.revision(id, previousRev) : null;
-        if (prev) {
-          from = {
-            status: prev.status,
-            title: prev.title,
-            body: String(prev.body || '').slice(0, 200)
-          };
-        }
-      } catch { /* 忽略回读失败 */ }
-    }
-    out.push({
-      id,
-      title: item.title,
-      kind: item.kind,
-      scope: item.scope,
-      body: String(item.body || '').slice(0, 400),
-      status: item.status,
-      statusLabel: STATUS_LABEL.get(item.status) || item.status,
-      rev: item.rev,
-      previousRev,
-      created,
-      from,
-      note: meta ? meta.note : '',
-      time: meta ? meta.time : ''
-    });
-  }
-  out.sort((a, b) => String(b.time).localeCompare(String(a.time)));
-  return out;
-}
-
-/**
- * 从 from 往前找第一条有文字的助手消息。
- * 工具调用步骤没有文字，点它的「＋ 看板」时落到前面最近的答复上。
- */function pickTextMessage(messages, from) {
-  for (let i = from; i >= 0; i -= 1) {
-    const message = messages[i];
-    if (!message || message.role !== 'assistant') continue;
-    const text = messageText(message);
-    if (text) return { message, text };
-  }
-  return null;
+  if (!session || !event || event.type !== 'user/message') return;
+  turnState.set(session.id, { startTime: Date.now() });
 }
 
 function messageText(message) {

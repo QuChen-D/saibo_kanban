@@ -1,5 +1,5 @@
 /**
- * 贴士自测：存储、解析、打分切圈。不调模型。
+ * 贴士自测：存储、解析、归属、销毁。不调模型。
  * 运行：node test/tips.mjs
  */
 import assert from 'node:assert/strict';
@@ -7,7 +7,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  DEFAULT_THRESHOLD, appendDismiss, appendTip, buildCircle, parseTips, readDismiss, readTips, scoreTips
+  appendDismiss, appendTip, estimateTokens, parseTips, readDismiss, readTips,
+  removeTips, tipsOfWorkspace
 } from '../lib/tips.js';
 
 const LF = String.fromCharCode(10);
@@ -37,12 +38,17 @@ await ok('贴士单独存，append-only', () => {
   assert.equal(appendTip(dir, { text: '   ' }), null, '空内容不落盘');
 });
 
-await ok('解析：一行一条，去掉行首符号，「没有」就是没产出', () => {
-  assert.deepEqual(parseTips('- 一' + LF + '- 二'), ['一', '二']);
+await ok('解析：事号|一句话；新|标题|一句话；没带签的按新目收', () => {
+  assert.deepEqual(parseTips('e2|断代定了'), [{ mu: 'e2', newMu: '', text: '断代定了' }]);
+  assert.deepEqual(parseTips('新|发卡机制|方向变时换卡'), [{ mu: 'new', newMu: '发卡机制', text: '方向变时换卡' }]);
+  assert.deepEqual(parseTips('杂|今天天气好'), [{ mu: 'new', newMu: '今天天气好', text: '今天天气好' }]);
+  assert.deepEqual(parseTips('- e3|带项目符号的'), [{ mu: 'e3', newMu: '', text: '带项目符号的' }]);
+  assert.deepEqual(parseTips('e4：冒号也行'), [{ mu: 'e4', newMu: '', text: '冒号也行' }]);
+  assert.deepEqual(parseTips('没带签的一句话'), [{ mu: 'new', newMu: '没带签的一句话', text: '没带签的一句话' }]);
+  assert.deepEqual(parseTips('- 一' + LF + '- 二').map(t => t.text), ['一', '二']);
   assert.deepEqual(parseTips('没有'), []);
   assert.deepEqual(parseTips('没有。'), []);
   assert.deepEqual(parseTips(''), []);
-  assert.deepEqual(parseTips('* 星号也行'), ['星号也行']);
 });
 
 await ok('叉掉只是排除，不销毁贴士', () => {
@@ -54,48 +60,30 @@ await ok('叉掉只是排除，不销毁贴士', () => {
   assert.equal(readDismiss(dir).length, 2, '叉掉次数要能累加，将来人工销毁有依据');
 });
 
-await ok('打分：相关的分高，不相关的分低，归一化到 0..1', () => {
-  const tips = [
-    { id: 'a', text: '看板是任务管理，只在收口时产生条目' },
-    { id: 'b', text: '今天天气不错适合散步' }
-  ];
-  const { items } = scoreTips(tips, '看板 任务管理 收口');
-  const hit = items.find(item => item.id === 'a');
-  const miss = items.find(item => item.id === 'b');
-  assert.ok(hit.score > miss.score, '相关的要高于不相关的');
-  assert.ok(hit.score <= 1 && hit.score >= 0, '归一化');
+await ok('归属：先按 workspaceId，老贴士退回按来源会话认', () => {
+  const dir = tmp();
+  appendTip(dir, { text: '新贴士', workspaceId: 'w1', source: { sessionId: 's1' } });
+  appendTip(dir, { text: '别人的', workspaceId: 'w2', source: { sessionId: 's1' } });
+  appendTip(dir, { text: '老贴士', source: { sessionId: 's1' } });
+  appendTip(dir, { text: '别会话的老贴士', source: { sessionId: 's9' } });
+  const mine = tipsOfWorkspace(readTips(dir), 'w1', ['s1']);
+  assert.deepEqual(mine.map(t => t.text).sort(), ['新贴士', '老贴士'].sort());
 });
 
-await ok('圈：最近一轮不管分值都在，其余按分值切，数量不设上限', () => {
-  const tips = [
-    { id: 'r', text: '完全不相关的一句话', source: { turnStartedAt: 't9' } },
-    { id: 'x', text: '看板 任务管理 收口', source: { turnStartedAt: 't1' } },
-    { id: 'y', text: '今天天气不错适合散步', source: { turnStartedAt: 't1' } }
-  ];
-  const circle = buildCircle(tips, '看板 任务管理 收口', { recentIds: ['r'], threshold: 0.5 });
-  assert.ok(circle.inCircle.some(item => item.id === 'r'), '最近一轮必须进圈');
-  assert.equal(circle.inCircle[0].id, 'r', '最近一轮排最前');
-  assert.ok(circle.inCircle.some(item => item.id === 'x'), '高分的要进圈');
-  assert.ok(circle.outer.some(item => item.id === 'y'), '低分的出圈');
-  assert.equal(circle.threshold, 0.5);
-  assert.equal(circle.total, 3);
+await ok('销毁：按 id 删，没命中的不算删', () => {
+  const dir = tmp();
+  const a = appendTip(dir, { text: '一' });
+  const b = appendTip(dir, { text: '二' });
+  appendTip(dir, { text: '三' });
+  assert.equal(removeTips(dir, [a.id, b.id]), 2);
+  assert.equal(readTips(dir).length, 1);
+  assert.equal(removeTips(dir, []), 0);
+  assert.equal(removeTips(dir, ['没有这条']), 0);
 });
 
-await ok('阈值调大，圈变小；调小，圈变大', () => {
-  const tips = [
-    { id: 'x', text: '看板 任务管理 收口', source: { turnStartedAt: 't1' } },
-    { id: 'y', text: '看板 任务 有一点关系', source: { turnStartedAt: 't1' } }
-  ];
-  const wide = buildCircle(tips, '看板 任务管理 收口', { recentIds: [], threshold: 0.1 });
-  const narrow = buildCircle(tips, '看板 任务管理 收口', { recentIds: [], threshold: 0.9 });
-  assert.ok(wide.inCircle.length >= narrow.inCircle.length, '阈值越小圈越大');
-  assert.equal(DEFAULT_THRESHOLD, 0.35);
-});
-
-await ok('没有贴士：不报错，返回空圈', () => {
-  const circle = buildCircle([], '随便什么', { recentIds: [] });
-  assert.equal(circle.total, 0);
-  assert.equal(circle.inCircle.length, 0);
+await ok('token 估算：中文按字算', () => {
+  assert.ok(estimateTokens('看板是任务管理') > 0);
+  assert.ok(estimateTokens('') === 0);
 });
 
 if (failures.length) {

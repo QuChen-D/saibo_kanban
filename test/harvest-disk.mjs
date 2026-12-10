@@ -30,8 +30,8 @@ async function ok(name, fn) {
   }
 }
 
-const userMsg = text => ({ type: 'user/message', data: { content: [{ type: 'text', text }] } });
-const asstMsg = text => ({ type: 'assistant/message', data: { message: { content: [{ type: 'text', text }] } } });
+const userMsg = (text, seq) => ({ type: 'user/message', seq, data: { content: [{ type: 'text', text }] } });
+const asstMsg = (text, seq) => ({ type: 'assistant/message', seq, data: { message: { content: [{ type: 'text', text }] } } });
 
 /**
  * 跑一次收贴士，返回发给模型的材料。
@@ -149,15 +149,23 @@ await ok('用户这句话只出现一次，不重复追加', async () => {
   assert.equal(hits, 1, '应该出现一次，实际 ' + hits + ' 次');
 });
 
-await ok('贴士照常落盘', async () => {
+await ok('贴士照常落盘，seq 指针跟着进 source', async () => {
   const { dataDir } = await collect({
     label: '落盘',
-    diskRecords: [userMsg('第一句：我们做个看板插件。'), asstMsg('上一轮的完整回答，内容要够长才能过最小长度门槛。')],
+    diskRecords: [
+      userMsg('第一句：我们做个看板插件。', 10),
+      asstMsg('上一轮的完整回答，内容要够长才能过最小长度门槛。', 11),
+      asstMsg('同一轮的第二条助手消息。', 12),
+      userMsg(USER_NOW, 13)
+    ],
     memoryMessages: [{ role: 'user', text: USER_NOW }],
     eventText: USER_NOW,
     reply: '- 一条贴士'
   });
-  assert.ok(readTips(dataDir).length >= 1, '应该写出贴士');
+  const tips = readTips(dataDir);
+  assert.ok(tips.length >= 1, '应该写出贴士');
+  assert.equal(tips[0].source.seqLo, 11, 'seqLo 要是助手段开头');
+  assert.equal(tips[0].source.seqHi, 13, 'seqHi 要是这句用户话');
 });
 
 if (failures.length) {
