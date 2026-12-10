@@ -1,7 +1,6 @@
 /**
  * saibo-kanban — AI 与人共用的活看板。
  *
- * 设计见 docs/DESIGN.md：贴士=丛目，事目=活目录，看板卡=流通代币。
  * 数据落在 $DSH_HOME/saibo_kanban/；页面通过 /saibo-kanban/api 读写。
  */
 import { Store, defaultDataDir } from './store.js';

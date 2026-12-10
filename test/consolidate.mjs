@@ -140,18 +140,18 @@ await ok('模型回话解析不出：贴士一条不删，下包重收', async (
 
 await ok('拆目：被指认的 seq 段分去新目，两股线各写各的稿', async () => {
   const { dataDir, store, ws } = mk(seedMessages);
-  appendMatter(dataDir, { workspaceId: ws.id, title: '三国走向' });
+  appendMatter(dataDir, { workspaceId: ws.id, title: '项目走向' });
   appendTip(dataDir, {
-    text: '华佗死，曹操没了救', mu: 'e1', workspaceId: ws.id,
+    text: '核心成员离职，项目卡壳', mu: 'e1', workspaceId: ws.id,
     source: { sessionId: 's1', seqLo: 1, seqHi: 2 }
   });
   appendTip(dataDir, {
-    text: '麻沸散跟着失传', mu: 'e1', workspaceId: ws.id,
+    text: '关键文档跟着丢了', mu: 'e1', workspaceId: ws.id,
     source: { sessionId: 's1', seqLo: 3, seqHi: 4 }
   });
   const stub = stubFetch([
-    '现状：这目里其实是两股线\n拆目：中医外科失传｜3-4',
-    '现状：麻沸散没了，外科断代\n任务：记到失传线\n状态：搁置'
+    '现状：这目里其实是两股线\n拆目：文档遗失线｜3-4',
+    '现状：文档没了，知识断代\n任务：记到失传线\n状态：搁置'
   ]);
   try {
     const out = await consolidateWorkspace(ctx, store, { sessionId: 's1' }, {});
