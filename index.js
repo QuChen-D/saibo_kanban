@@ -688,6 +688,13 @@ function issueCard(store, workspaceId, matter, manuscript, result) {
   const body = String(manuscript.task || '').slice(0, 1800);
   try {
     const live = liveCardFor(store, workspaceId, matter.id);
+    // 稿里没有任务 = 这件事没有要干的活，不发卡；已有活卡挪去搁架
+    if (!body.trim()) {
+      if (live && live.status !== 'backlog') {
+        store.update(live.id, { status: 'backlog' }, { expectedRev: live.rev, by: 'ai', note: '稿里没任务了' });
+      }
+      return;
+    }
     if (!live) {
       const created = store.record({
         title: matter.title, kind: 'task',
