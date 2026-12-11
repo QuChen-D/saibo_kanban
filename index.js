@@ -1194,7 +1194,7 @@ async function harvestTips(ctx, store, settings, sessionId, workspace, pair, sta
         { role: 'system', content: TIP_PROMPT },
         { role: 'user', content: [
           '【已经有的事】', catalogText, '',
-          '【上一轮助手说的】', assistant || '（这是第一轮，还没有助手的回复）', '',
+          '【这一回合里助手和工具的输出】', assistant || '（这是第一轮，还没有助手的回复）', '',
           '【这一轮用户说的】', user
         ].join(LF) }
       ]
