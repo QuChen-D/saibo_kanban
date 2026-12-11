@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Saibo Kanban",
-    "description": "A living board shared by you and the agent: drafts land in an inbox, you triage, and every edit is a revision you can roll back.",
+    "description": "A living board shared by you and the agent: conversations are compiled into living manuscripts, cards flow and retire on their own — you supervise, and every change is reversible.",
     "detail": "docs/DETAIL.md"
   }
 }
