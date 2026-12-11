@@ -470,10 +470,14 @@ const LF = String.fromCharCode(10);
 const SESSION_FILE = 'session.v4.jsonl.zstd';
 const ZSTD_MAGIC = [0x28, 0xb5, 0x2f, 0xfd];
 
+/** 收料配方的版本：取材标准（提示词/判据）变了就 +1，旧配方收的覆盖全作废。 */
+const HARVEST_RULE = 'v2';
+
 /**
  * 收料覆盖账：每个会话哪些 seq 段收过了（合并区间）。
  * 不记最高水位——某轮收料失败、后面轮次成了，水位会跳过失败轮留洞；
  * 记区间就没有「以下都收过」的假设，洞就是没收过的格，回扫一格不漏。
+ * 每条记录带配方版本：版本对不上就当没收过，重修才有意义。
  */
 function cursorsFile(dataDir) {
   return path.join(dataDir, 'harvest-cursors.json');
@@ -486,8 +490,15 @@ function readCovered(dataDir) {
   } catch { return {}; }
 }
 
+function coveredRuleOf(covered, sessionId) {
+  const entry = covered[sessionId];
+  if (!entry) return HARVEST_RULE;
+  return entry && typeof entry.rule === 'string' ? entry.rule : 'v0';
+}
+
 function coveredRanges(covered, sessionId) {
-  const list = Array.isArray(covered[sessionId]) ? covered[sessionId] : [];
+  const entry = covered[sessionId];
+  const list = Array.isArray(entry) ? entry : (entry && Array.isArray(entry.ranges) ? entry.ranges : []);
   return list.filter(r => Array.isArray(r) && Number.isFinite(r[0]) && Number.isFinite(r[1]));
 }
 
@@ -505,7 +516,10 @@ function mergeRange(ranges, lo, hi) {
 
 function markCovered(dataDir, sessionId, lo, hi) {
   const covered = readCovered(dataDir);
-  covered[sessionId] = mergeRange(coveredRanges(covered, sessionId), lo, hi);
+  // 旧配方的区段不能并进来：配方对不上的覆盖等于没收过
+  const base = coveredRuleOf(covered, sessionId) === HARVEST_RULE
+    ? coveredRanges(covered, sessionId) : [];
+  covered[sessionId] = { rule: HARVEST_RULE, ranges: mergeRange(base, lo, hi) };
   const file = cursorsFile(dataDir);
   fs.mkdirSync(dataDir, { recursive: true });
   const tmp = file + '.tmp';
@@ -778,6 +792,50 @@ function materializeLongform(store, tips) {
 }
 
 /**
+ * 配方变了就废稿重修：把这个车间的衍生账清掉，底料（会话文件）不动。
+ * 清的：贴士、事目、事稿、挂接、包账、覆盖段、沾边名单；
+ * 流水线发的卡归档回盒——records 是事件台账不改写，归档就让它们出板。
+ */
+function resetWorkspaceDerived(store, workspace, sessionIds) {
+  const wsId = workspace.id;
+  const sessions = new Set(sessionIds.concat(workspace.sessions || []));
+  const filterLedger = (name, keep) => {
+    const file = path.join(store.dataDir, name);
+    if (!fs.existsSync(file)) return;
+    const lines = fs.readFileSync(file, 'utf8').split(/\r?\n/).filter(l => l.trim());
+    const kept = [];
+    for (const line of lines) {
+      let rec;
+      try { rec = JSON.parse(line); } catch { kept.push(line); continue; }
+      if (keep(rec)) kept.push(line);
+    }
+    const tmp = file + '.tmp';
+    fs.writeFileSync(tmp, kept.join(LF) + (kept.length ? LF : ''), 'utf8');
+    fs.renameSync(tmp, file);
+  };
+  filterLedger('tips.jsonl', rec => rec.workspaceId !== wsId
+    && !(rec.source && sessions.has(rec.source.sessionId) && !rec.workspaceId));
+  filterLedger('matters.jsonl', rec => rec.workspaceId !== wsId);
+  filterLedger('manuscripts.jsonl', rec => rec.workspaceId !== wsId);
+  filterLedger('index.jsonl', rec => rec.workspaceId !== wsId);
+  filterLedger('packs.jsonl', rec => rec.workspaceId !== wsId);
+
+  const covered = readCovered(store.dataDir);
+  for (const sid of sessions) delete covered[sid];
+  const curFile = cursorsFile(store.dataDir);
+  fs.writeFileSync(curFile + '.tmp', JSON.stringify({ v: 1, covered }), 'utf8');
+  fs.renameSync(curFile + '.tmp', curFile);
+
+  saveRelated(store.dataDir, wsId, []);
+
+  for (const item of store.items.values()) {
+    const ref = item && item.source && item.source.ref;
+    if (item.archived || !ref || !String(ref).startsWith(wsId + '/')) continue;
+    try { store.archive(item.id, { by: 'ai', note: '重修：配方变了' }); } catch { /* 单张失败不阻塞 */ }
+  }
+}
+
+/**
  * 回扫：从水位线往后，逐轮回放收贴士。
  *
  * 刷新干的就是这件——实时收的是流水，回扫补的是盲区（功能上线前的、
@@ -797,9 +855,10 @@ async function sweepHistory(ctx, store, settings, sessionId, workspace) {
   });
   if (stale.length) removeTips(store.dataDir, stale.map(tip => tip.id));
 
-  // 覆盖 = 账本里的区间 + 贴士 seq 段（账本丢了也能靠贴士拼回来）
+  // 覆盖 = 账本里同配方的区间 + 贴士 seq 段（账本丢了也能靠贴士拼回来）
   const covered = readCovered(store.dataDir);
-  let ranges = coveredRanges(covered, sessionId);
+  let ranges = coveredRuleOf(covered, sessionId) === HARVEST_RULE
+    ? coveredRanges(covered, sessionId) : [];
   for (const tip of pool) {
     const lo = Number(tip.source && tip.source.seqLo);
     const hi = Number(tip.source && tip.source.seqHi);
@@ -1022,8 +1081,12 @@ async function summarizeInner(ctx, store, turnState, args, settings) {
 
   // 刷新 = 回扫没收过的历史 + 收一包。这个车间挂过的会话都算它的产出；
   // 可能几百轮，进队列后台跑，不挂在请求上等。
+  // 配方对不上先废稿重修——旧标准收的料不算收过。
   enqueue(sessionId, async () => {
-    const ids = new Set([sessionId, ...(workspace.sessions || [])]);
+    const ids = [...new Set([sessionId, ...(workspace.sessions || [])])];
+    const covered = readCovered(store.dataDir);
+    const stale = ids.some(sid => coveredRuleOf(covered, sid) !== HARVEST_RULE);
+    if (stale) resetWorkspaceDerived(store, workspace, ids);
     for (const sid of ids) await sweepHistory(ctx, store, settings, sid, workspace);
     try { return await consolidateInner(ctx, store, { sessionId }, settings); }
     catch (error) { return error && error.code === 'NO_TIPS' ? null : { error: error && error.message }; }
