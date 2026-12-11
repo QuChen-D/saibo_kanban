@@ -544,6 +544,7 @@ window.__ModuleLoader__.load({
       .skw-hint { font-size:11px; color:var(--dsw-alias-label-secondary,#6b7280); }
       .skw-icon { border:0; background:transparent; color:var(--dsw-alias-label-secondary,#6b7280); cursor:pointer; font:inherit; font-size:12px; line-height:1; width:22px; height:22px; border-radius:6px; display:inline-flex; align-items:center; justify-content:center; flex:none; }
       .skw-icon:hover { background:var(--dsw-alias-bg-layer-2,#f3f4f6); color:var(--dsw-alias-label-primary,#17181a); }
+      .skw-icon.on { background:var(--dsw-alias-brand-primary,#2563eb); color:#fff; }
       .skw-body { display:flex; flex-direction:column; max-height:520px; overflow:auto; }
       .skw-pack { padding:7px 12px; font-size:11.5px; color:var(--dsw-alias-label-secondary,#6b7280); background:var(--dsw-alias-bg-layer-2,#f7f8fa); border-bottom:1px solid var(--dsw-alias-border-l1,#e6e7eb); line-height:1.6; }
       .skw-pack b { color:var(--dsw-alias-label-primary,#17181a); font-weight:600; }
@@ -695,6 +696,7 @@ window.__ModuleLoader__.load({
       const [linkPick, setLinkPick] = useState(null); // {matterId, query, candidates, busy}
       const [archOpen, setArchOpen] = useState(false);
       const [titleEdit, setTitleEdit] = useState(null);
+      const [tab, setTab] = useState('board');
       const noteTimer = useRef(null);
 
       const data = store.data;
@@ -910,6 +912,16 @@ window.__ModuleLoader__.load({
               onClick: () => data && data.workspace ? setTitleEdit({ value: data.workspace.title || '' }) : null
             }, data && data.workspace && data.workspace.title ? data.workspace.title : '（未命名）'),
             h('button', {
+              className: 'skw-icon' + (tab === 'board' ? ' on' : ''),
+              title: '看板：流转现场',
+              onClick: () => setTab('board')
+            }, '板'),
+            h('button', {
+              className: 'skw-icon' + (tab === 'desk' ? ' on' : ''),
+              title: '监工台：机器刚干了什么、这话哪来的',
+              onClick: () => setTab('desk')
+            }, '稿'),
+            h('button', {
               className: 'skw-icon',
               disabled: refreshing,
               title: refreshing ? '整理中…' : '刷新：把积压的贴士全部收走（有多少收多少）',
@@ -931,7 +943,9 @@ window.__ModuleLoader__.load({
               'aria-label': store.open ? '关' : '开'
             }, h('span', { className: 'knob' }))
           ),
-          !store.open ? null : (store.error
+          !store.open ? null : (tab === 'board'
+            ? h('div', { className: 'skw-body' }, h(Panel))
+            : store.error
             ? h('div', { className: 'skw-empty' }, store.error)
             : !data
               ? h('div', { className: 'skw-empty' }, '读取中…')
@@ -963,13 +977,6 @@ window.__ModuleLoader__.load({
     return {
       inject: ['slots'],
       apply(ctx) {
-        ctx.slots.inject('conversation.view', () => ctx.slots.register({
-          name: 'conversation.view',
-          id: 'saibo-kanban',
-          order: -10,
-          label: '看板'
-        }, Panel));
-
         ctx.slots.inject('conversation.chat.turnTail', () => ctx.slots.register({
           name: 'conversation.chat.turnTail',
           id: 'saibo-workspace-tail',
