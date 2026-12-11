@@ -61,7 +61,7 @@ await ok('没贴士可收：正常情况不算失败', async () => {
   const { store } = mk();
   const out = await summarizeWorkspace(fakeCtx(messages), store, new Map(), { sessionId: 's1' }, {});
   assert.equal(out.ok, true, '刷新本身要成');
-  assert.equal(out.consolidated, null, '没贴士时收纳该是空结果，不是报错');
+  assert.equal(out.started, true, '回扫+收纳排进后台队列，响应不等');
 });
 
 await ok('人填过的标题：刷新不许拿兜底句覆盖', async () => {

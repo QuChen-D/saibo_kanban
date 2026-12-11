@@ -168,6 +168,12 @@ window.__ModuleLoader__.load({
 
       useEffect(() => { load(); }, [load]);
 
+      // 轮询：后台管线（回扫、收纳、发卡）有动作时板自己跟上
+      useEffect(() => {
+        const timer = setInterval(load, 15000);
+        return () => clearInterval(timer);
+      }, [load]);
+
       useEffect(() => {
         const onFocus = () => { load(); };
         window.addEventListener('focus', onFocus);
@@ -661,6 +667,13 @@ window.__ModuleLoader__.load({
         if (!wsStore.data && !wsStore.loading) loadWorkspace(sessionId);
       }, [sessionId]);
 
+      // 回扫/收纳在后台跑，轮询让进度和发卡自己浮上来
+      useEffect(() => {
+        if (!store.open || !sessionId) return;
+        const timer = setInterval(() => loadWorkspace(sessionId), 15000);
+        return () => clearInterval(timer);
+      }, [sessionId, store.open]);
+
       const toggle = useCallback(() => {
         const next = !wsStore.open;
         wsPatch({ open: next });
@@ -691,14 +704,9 @@ window.__ModuleLoader__.load({
         if (!sessionId) return;
         setRefreshing(true);
         api('workspace.summarize', { sessionId })
-          .then(result => {
-            const pack = result && result.consolidated;
-            const text = pack && pack.pack
-              ? '刷新：收了一包（改 ' + ((pack.revised || []).length) + ' 稿）'
-              : pack && pack.error
-                ? '刷新：' + pack.error
-                : '刷新：没有可收的';
-            flashNote(text + ' · ' + hhmm(new Date().toISOString()), 5000);
+          .then(() => {
+            flashNote('回扫开始了：没收过的轮次一轮一轮补，板上见', 8000);
+            loadWorkspace(sessionId);
           })
           .catch(error => flashNote('刷新失败：' + ((error && error.message) || ''), 8000))
           .finally(() => setRefreshing(false));
@@ -746,6 +754,8 @@ window.__ModuleLoader__.load({
               title: consolidating ? '正在收…' : '收纳：把攒下的贴士收进事稿，卡跟着流转',
               onClick: () => runConsolidate()
             }, consolidating ? '…' : '⎘'),
+            data && data.sweep ? h('span', { className: 'skw-hint' },
+              '回扫 ' + data.sweep.done + '/' + data.sweep.total) : null,
             h('span', { className: 'skw-grow' }),
             store.note ? h('span', { className: 'skw-hint', style: { color: 'var(--dsw-alias-state-warn-primary,#b45309)' } }, store.note) : null,
             h('button', {

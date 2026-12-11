@@ -76,6 +76,11 @@ export function apply(ctx, config) {
           const print = workspaceFingerprint(ctx, id, store);
           const workspace = ensureWorkspace(store, id, print, 'tips');
           const texts = await harvestTips(ctx, store, settings, id, workspace, pair, startedAt);
+          // 收过了就把这一轮并进覆盖段（空收也算收过，失败的不记，留给回扫补）
+          if (texts !== undefined && Number.isFinite(pair.seqHi)) {
+            const lo = Number.isFinite(pair.seqLo) ? pair.seqLo : pair.seqHi;
+            try { markCovered(store.dataDir, id, lo, pair.seqHi); } catch { /* 记不上下次多扫一轮 */ }
+          }
           // 顺带检索：这轮新贴士去比所有车间的事目，沾边名单重算覆盖
           try {
             if (workspace && workspace.id) refreshRelated(store, workspace.id, texts || []);
@@ -354,7 +359,8 @@ export function workspaceView(ctx, store, turnState, args, settings) {
       id: workspace.id,
       title: workspace.what || workspace.title || '',
       updatedAt: workspace.updatedAt || ''
-    } : null
+    } : null,
+    sweep: sweepState.get(sessionId) || null
   };
 }
 
@@ -463,6 +469,56 @@ const LF = String.fromCharCode(10);
 
 const SESSION_FILE = 'session.v4.jsonl.zstd';
 const ZSTD_MAGIC = [0x28, 0xb5, 0x2f, 0xfd];
+
+/**
+ * 收料覆盖账：每个会话哪些 seq 段收过了（合并区间）。
+ * 不记最高水位——某轮收料失败、后面轮次成了，水位会跳过失败轮留洞；
+ * 记区间就没有「以下都收过」的假设，洞就是没收过的格，回扫一格不漏。
+ */
+function cursorsFile(dataDir) {
+  return path.join(dataDir, 'harvest-cursors.json');
+}
+
+function readCovered(dataDir) {
+  try {
+    const raw = JSON.parse(fs.readFileSync(cursorsFile(dataDir), 'utf8'));
+    return raw && raw.covered && typeof raw.covered === 'object' ? raw.covered : {};
+  } catch { return {}; }
+}
+
+function coveredRanges(covered, sessionId) {
+  const list = Array.isArray(covered[sessionId]) ? covered[sessionId] : [];
+  return list.filter(r => Array.isArray(r) && Number.isFinite(r[0]) && Number.isFinite(r[1]));
+}
+
+function mergeRange(ranges, lo, hi) {
+  const next = ranges.concat([[Math.min(lo, hi), Math.max(lo, hi)]])
+    .sort((a, b) => a[0] - b[0]);
+  const out = [];
+  for (const r of next) {
+    const last = out[out.length - 1];
+    if (last && r[0] <= last[1] + 1) last[1] = Math.max(last[1], r[1]);
+    else out.push([...r]);
+  }
+  return out;
+}
+
+function markCovered(dataDir, sessionId, lo, hi) {
+  const covered = readCovered(dataDir);
+  covered[sessionId] = mergeRange(coveredRanges(covered, sessionId), lo, hi);
+  const file = cursorsFile(dataDir);
+  fs.mkdirSync(dataDir, { recursive: true });
+  const tmp = file + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify({ v: 1, covered }), 'utf8');
+  fs.renameSync(tmp, file);
+}
+
+function inRanges(ranges, seq) {
+  return ranges.some(r => seq >= r[0] && seq <= r[1]);
+}
+
+/** 回扫进度（内存态）：界面轮询时拿来画「回扫 x/y」。 */
+const sweepState = new Map();
 
 function sessionsRoot(store) {
   return path.join(path.dirname(store.dataDir), 'sessions');
@@ -714,6 +770,62 @@ function materializeLongform(store, tips) {
   return blocks.join(LF + LF);
 }
 
+/**
+ * 回扫：从水位线往后，逐轮回放收贴士。
+ *
+ * 刷新干的就是这件——实时收的是流水，回扫补的是盲区（功能上线前的、
+ * 收料失败跳过的）。每个用户消息算一轮：助手窗口 = 上一条用户消息之后
+ * 到这条之间的全部输出。收一轮推一格水位线，中途断了下次从断点续。
+ */
+async function sweepHistory(ctx, store, settings, sessionId, workspace) {
+  const stream = fullStreamFromSessionFile(store, sessionId);
+  if (!stream.length) return { done: 0, total: 0, failed: 0 };
+
+  // 没 seq 指针的老贴士永远物化不出料，回扫会重收它们那段——清掉
+  const pool = tipsOfWorkspace(readTips(store.dataDir), workspace.id, workspace.sessions);
+  const stale = pool.filter(tip => {
+    const lo = tip.source && Number(tip.source.seqLo);
+    const hi = tip.source && Number(tip.source.seqHi);
+    return !Number.isFinite(lo) || !Number.isFinite(hi);
+  });
+  if (stale.length) removeTips(store.dataDir, stale.map(tip => tip.id));
+
+  // 覆盖 = 账本里的区间 + 贴士 seq 段（账本丢了也能靠贴士拼回来）
+  const covered = readCovered(store.dataDir);
+  let ranges = coveredRanges(covered, sessionId);
+  for (const tip of pool) {
+    const lo = Number(tip.source && tip.source.seqLo);
+    const hi = Number(tip.source && tip.source.seqHi);
+    if (Number.isFinite(lo) && Number.isFinite(hi)) ranges = mergeRange(ranges, lo, hi);
+  }
+
+  const users = stream.filter(m => m.role === 'user' && !inRanges(ranges, m.seq));
+  if (!users.length) { sweepState.delete(sessionId); return { done: 0, total: 0, failed: 0 }; }
+  const state = { done: 0, total: users.length, failed: 0 };
+  sweepState.set(sessionId, state);
+  try {
+    for (const u of users) {
+      const idx = stream.indexOf(u);
+      let start = 0;
+      for (let j = idx - 1; j >= 0; j -= 1) { if (stream[j].role === 'user') { start = j + 1; break; } }
+      const assistants = stream.slice(start, idx).filter(m => m.role !== 'user');
+      const pair = {
+        assistant: assistants.map(m => m.text).join(LF + LF),
+        user: u.text,
+        seqLo: Number((assistants[0] || u).seq) || null,
+        seqHi: u.seq
+      };
+      const texts = await harvestTips(ctx, store, settings, sessionId, workspace, pair, u.time || undefined);
+      if (texts === undefined) { state.failed += 1; break; }
+      markCovered(store.dataDir, sessionId, u.seq, u.seq);
+      state.done += 1;
+    }
+  } finally {
+    sweepState.delete(sessionId);
+  }
+  return state;
+}
+
 /** ① 并目：模型只看目表认同义目，脚本落 mergedInto + 贴士改签。失败当没这步。 */
 async function mergeMatters(call, store, workspaceId) {
   const rows = readMatters(store.dataDir);
@@ -901,18 +1013,18 @@ async function summarizeInner(ctx, store, turnState, args, settings) {
     appendWorkspace(store.dataDir, workspace);
   }
 
-  // 刷新 = 手动收一包：跟自动收纳走同一个函数。
-  let consolidated = null;
-  try {
-    consolidated = await consolidateInner(ctx, store, { sessionId }, settings);
-  } catch (error) {
-    // 没贴士可收是正常情况，不当失败
-    consolidated = error && error.code === 'NO_TIPS' ? null : { error: error && error.message };
-  }
+  // 刷新 = 回扫没收过的历史 + 收一包。这个车间挂过的会话都算它的产出；
+  // 可能几百轮，进队列后台跑，不挂在请求上等。
+  enqueue(sessionId, async () => {
+    const ids = new Set([sessionId, ...(workspace.sessions || [])]);
+    for (const sid of ids) await sweepHistory(ctx, store, settings, sid, workspace);
+    try { return await consolidateInner(ctx, store, { sessionId }, settings); }
+    catch (error) { return error && error.code === 'NO_TIPS' ? null : { error: error && error.message }; }
+  });
 
   return {
     ok: true, id: workspace.id, what: workspace.what || workspace.title || '',
-    content: workspace.content || '', consolidated
+    content: workspace.content || '', started: true
   };
 }
 
@@ -1030,10 +1142,10 @@ function fullStreamFromSessionFile(store, sessionId) {
       if (isRuntimeOnly(body)) continue;
       const clean = String(cleanUserText(body)).trim();
       if (!clean) continue;
-      out.push({ role: 'user', seq: Number(rec.seq) || 0, text: clean });
+      out.push({ role: 'user', seq: Number(rec.seq) || 0, time: rec.time || '', text: clean });
       continue;
     }
-    out.push({ role: 'assistant', seq: Number(rec.seq) || 0, text: body });
+    out.push({ role: 'assistant', seq: Number(rec.seq) || 0, time: rec.time || '', text: body });
   }
   return out;
 }
@@ -1202,7 +1314,8 @@ async function harvestTips(ctx, store, settings, sessionId, workspace, pair, sta
     if (!out.text) { trace('skip', { why: 'empty-model', reason: out.reason }); return; }
 
     const tips = parseTips(out.text);
-    if (!tips.length) { trace('skip', { why: 'parse-empty' }); return; }
+    // 模型说「没有」也是收过了——水位线照样往前推，下轮不重复收
+    if (!tips.length) { trace('skip', { why: 'parse-empty' }); return []; }
 
     const known = new Set(catalog.map(m => m.id));
     const turnStartedAt = new Date(startedAt || Date.now()).toISOString();

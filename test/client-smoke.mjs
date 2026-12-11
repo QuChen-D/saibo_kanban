@@ -26,6 +26,8 @@ const sandbox = {
   console,
   setTimeout: () => 0,
   clearTimeout: () => {},
+  setInterval: () => 0,
+  clearInterval: () => {},
   btoa: () => '',
   addEventListener: () => {},
   removeEventListener: () => {},
