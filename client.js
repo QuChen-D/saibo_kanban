@@ -23,11 +23,6 @@ window.__ModuleLoader__.load({
     const FLOW_COLS = ['todo', 'in_progress', 'in_review', 'blocked'];
     const kindLabel = id => (KINDS.find(k => k.id === id) || { label: id }).label;
     const statusLabel = id => (STATUSES.find(s => s.id === id) || { label: id }).label;
-    const MS_DOT = {
-      '在推进': '#2563eb', '待动手': '#64748b', '搁置': '#9aa1ad',
-      '卡住': '#dc2626', '完结': '#16a34a'
-    };
-
     /** 列表只显示正文第一行（结论）；全文靠详情。 */
     function displayContent(body) {
       if (!body) return '—';
@@ -138,7 +133,8 @@ window.__ModuleLoader__.load({
       .sk-done-row .m { font-size:11px; color:var(--dsw-alias-label-tertiary,#9aa1ad); flex:none; }
     `;
 
-    function Panel() {
+    function Panel(props) {
+      const sessionId = props && props.sessionId ? props.sessionId : '';
       const [data, setData] = useState(null);
       const [query, setQuery] = useState('');
       const [error, setError] = useState('');
@@ -151,6 +147,7 @@ window.__ModuleLoader__.load({
       const [impBusy, setImpBusy] = useState(false);
       const [del, setDel] = useState(null);
       const [rackOpen, setRackOpen] = useState(() => new Set());
+      const [laneOpen, setLaneOpen] = useState(() => new Set());
       const [doneOpen, setDoneOpen] = useState(false);
       const fileRef = useRef(null);
       const toastTimer = useRef(null);
@@ -163,11 +160,11 @@ window.__ModuleLoader__.load({
 
       const load = useCallback(async () => {
         try {
-          const r = await api('board');
+          const r = await api('board', { sessionId });
           setData(r);
           setError('');
         } catch (e) { setError(e.message); }
-      }, []);
+      }, [sessionId]);
 
       useEffect(() => { load(); }, [load]);
 
@@ -185,7 +182,7 @@ window.__ModuleLoader__.load({
       }, [load, say]);
 
       const items = data && Array.isArray(data.items) ? data.items : [];
-      const workspaces = data && Array.isArray(data.workspaces) ? data.workspaces : [];
+      const laneDefs = data && Array.isArray(data.lanes) ? data.lanes : [];
       const stats = data && data.stats ? data.stats : { doneToday: 0, doneTotal: 0 };
       const doneRecent = data && Array.isArray(data.doneRecent) ? data.doneRecent : [];
 
@@ -197,23 +194,13 @@ window.__ModuleLoader__.load({
       }, [items, query]);
 
       const lanes = useMemo(() => {
-        const wsIds = new Set(workspaces.map(w => w.id));
         const byLane = new Map();
         for (const item of visible) {
-          const lane = item.lane && wsIds.has(item.lane) ? item.lane : '';
-          if (!byLane.has(lane)) byLane.set(lane, []);
-          byLane.get(lane).push(item);
+          if (!byLane.has(item.lane)) byLane.set(item.lane, []);
+          byLane.get(item.lane).push(item);
         }
-        const out = [];
-        for (const ws of workspaces) {
-          const list = byLane.get(ws.id);
-          if (list && list.length) out.push({ id: ws.id, title: ws.title, items: list });
-          byLane.delete(ws.id);
-        }
-        const orphan = [...byLane.values()].flat();
-        if (orphan.length) out.push({ id: '', title: '未挂工作区', items: orphan });
-        return out;
-      }, [visible, workspaces]);
+        return laneDefs.map(def => ({ ...def, items: byLane.get(def.id) || [] }));
+      }, [visible, laneDefs]);
 
       const openDetail = useCallback(async id => {
         setBodyEditing(false);
@@ -229,8 +216,8 @@ window.__ModuleLoader__.load({
       const create = useCallback(title => {
         const t = title.trim();
         if (!t) return;
-        run(() => api('create', { title: t, status: 'todo' }), '已新建');
-      }, [run]);
+        run(() => api('create', { title: t, status: 'todo', sessionId }), '已新建');
+      }, [run, sessionId]);
 
       const setStatus = useCallback((item, status) => {
         if (item.status === status) return;
@@ -243,8 +230,8 @@ window.__ModuleLoader__.load({
         return next;
       }), []);
 
-      const cardView = item => h('div', {
-        key: item.id, className: 'sk-card', draggable: true,
+      const cardView = (item, draggable) => h('div', {
+        key: item.id, className: 'sk-card', draggable: draggable !== false,
         onDragStart: e => {
           e.dataTransfer.setData('text/plain', JSON.stringify({ id: item.id, lane: item.lane }));
         },
@@ -266,14 +253,39 @@ window.__ModuleLoader__.load({
       const laneView = lane => {
         const rack = lane.items.filter(i => i.status === 'backlog');
         const rackShown = rackOpen.has(lane.id);
+        const stats = FLOW_COLS.map(s => {
+          const n = lane.items.filter(i => i.status === s).length;
+          return n ? statusLabel(s) + ' ' + n : '';
+        }).filter(Boolean).join(' · ');
+        // 沾边车间：收起态只露标题和计数，点开看对面的板（只读，料是那边的）
+        if (lane.kind === 'related') {
+          const shown = laneOpen.has(lane.id);
+          return h('div', { key: lane.id, className: 'sk-lane related' },
+            h('div', { className: 'sk-lane-head', style: { cursor: 'pointer' },
+              onClick: () => setLaneOpen(prev => {
+                const next = new Set(prev);
+                if (next.has(lane.id)) next.delete(lane.id); else next.add(lane.id);
+                return next;
+              }) },
+              h('span', null, shown ? '▾ ' : '▸ '),
+              h('span', { className: 'sk-lane-name' }, '沾边 · ' + lane.title),
+              h('span', { className: 'sk-lane-stats' }, stats || '看对面的板')
+            ),
+            shown ? h('div', { className: 'sk-board' },
+              FLOW_COLS.map(s => {
+                const list = lane.items.filter(i => i.status === s);
+                return h('div', { key: s, className: 'sk-col' },
+                  h('div', { className: 'sk-col-head' }, statusLabel(s), h('span', { style: { marginLeft: 'auto' } }, String(list.length))),
+                  h('div', { className: 'sk-col-body' }, list.map(item => cardView(item, false)))
+                );
+              })
+            ) : null
+          );
+        }
         return h('div', { key: lane.id || 'orphan', className: 'sk-lane' },
           h('div', { className: 'sk-lane-head' },
             h('span', { className: 'sk-lane-name' }, lane.title),
-            h('span', { className: 'sk-lane-stats' },
-              FLOW_COLS.map(s => {
-                const n = lane.items.filter(i => i.status === s).length;
-                return n ? statusLabel(s) + ' ' + n : '';
-              }).filter(Boolean).join(' · '))
+            h('span', { className: 'sk-lane-stats' }, stats)
           ),
           rack.length ? h('div', { className: 'sk-rack' },
             h('div', { className: 'sk-rack-bar', onClick: () => toggleRack(lane.id) },
@@ -306,7 +318,7 @@ window.__ModuleLoader__.load({
                   try { payload = JSON.parse(e.dataTransfer.getData('text/plain')); } catch { /* 外部拖入 */ }
                   const item = items.find(i => i.id === (payload && payload.id));
                   if (!item) return;
-                  if (item.lane !== lane.id) { say('卡只在自己这条道里流转'); return; }
+                  if (item.lane !== lane.id) { say('卡只在自己这道里流转'); return; }
                   setStatus(item, s);
                 }
               },
@@ -546,42 +558,7 @@ window.__ModuleLoader__.load({
       .skw-icon:hover { background:var(--dsw-alias-bg-layer-2,#f3f4f6); color:var(--dsw-alias-label-primary,#17181a); }
       .skw-icon.on { background:var(--dsw-alias-brand-primary,#2563eb); color:#fff; }
       .skw-body { display:flex; flex-direction:column; max-height:520px; overflow:auto; }
-      .skw-pack { padding:7px 12px; font-size:11.5px; color:var(--dsw-alias-label-secondary,#6b7280); background:var(--dsw-alias-bg-layer-2,#f7f8fa); border-bottom:1px solid var(--dsw-alias-border-l1,#e6e7eb); line-height:1.6; }
-      .skw-pack b { color:var(--dsw-alias-label-primary,#17181a); font-weight:600; }
-      .skw-pack .bad { color:var(--dsw-alias-state-error-primary,#dc2626); }
-      .skw-matter { border-bottom:1px solid var(--dsw-alias-border-l1,#e6e7eb); padding:10px 12px; }
-      .skw-m-head { display:flex; align-items:baseline; gap:8px; flex-wrap:wrap; }
-      .skw-m-id { font-family:ui-monospace,Consolas,monospace; font-size:11px; color:var(--dsw-alias-label-tertiary,#9aa1ad); }
-      .skw-m-title { font-weight:650; font-size:13px; }
-      .skw-pill { display:inline-flex; align-items:center; gap:5px; padding:1px 7px; border-radius:999px; background:var(--dsw-alias-bg-layer-2,#f2f4f8); color:var(--dsw-alias-label-secondary,#6b7280); font-size:11px; }
-      .skw-pill .d { width:6px; height:6px; border-radius:50%; }
-      .skw-m-sum { margin-top:6px; font-size:12.5px; line-height:1.65; color:var(--dsw-alias-label-primary,#17181a); white-space:pre-wrap; }
-      .skw-m-task { margin-top:5px; font-size:12px; color:var(--dsw-alias-label-secondary,#4b5563); }
-      .skw-m-task b { font-weight:600; color:var(--dsw-alias-brand-primary,#2563eb); }
-      .skw-turns { margin-top:6px; font-size:11.5px; color:var(--dsw-alias-label-secondary,#6b7280); }
-      .skw-turns .t-list { margin-top:4px; padding-left:4px; display:flex; flex-direction:column; gap:3px; }
-      .skw-turns .t-row { padding-left:8px; border-left:2px solid var(--dsw-alias-border-l2,#d4d8e0); line-height:1.5; }
-      .skw-rel { display:inline-flex; align-items:center; gap:4px; font-size:10.5px; border:1px solid var(--dsw-alias-border-l1,#e6e7eb); border-radius:999px; padding:1px 7px; color:var(--dsw-alias-label-secondary,#6b7280); }
-      .skw-rel .x { cursor:pointer; color:var(--dsw-alias-label-tertiary,#9aa1ad); }
-      .skw-rel .x:hover { color:var(--dsw-alias-state-error-primary,#dc2626); }
-      .skw-acts { display:flex; gap:7px; flex-wrap:wrap; margin-top:8px; }
-      .skw-b { border:1px solid var(--dsw-alias-border-l1,#e6e7eb); background:var(--dsw-alias-bg-layer-1,#fff); color:inherit; border-radius:7px; padding:3px 10px; font:inherit; font-size:12px; cursor:pointer; }
-      .skw-b:hover { border-color:var(--dsw-alias-border-l2,#c9ccd3); }
-      .skw-b.primary { background:var(--dsw-alias-brand-primary,#2563eb); border-color:var(--dsw-alias-brand-primary,#2563eb); color:#fff; }
-      .skw-material { margin-top:8px; border:1px dashed var(--dsw-alias-border-l1,#e6e7eb); border-radius:8px; background:var(--dsw-alias-bg-layer-2,#f7f8fa); padding:8px 10px; max-height:280px; overflow:auto; }
-      .skw-material .blk { margin-bottom:8px; font-size:12px; line-height:1.6; white-space:pre-wrap; }
-      .skw-material .blk-h { font-family:ui-monospace,Consolas,monospace; font-size:10.5px; color:var(--dsw-alias-label-tertiary,#9aa1ad); margin-bottom:2px; }
-      .skw-linkpick { margin-top:8px; border:1px solid var(--dsw-alias-border-l1,#e6e7eb); border-radius:8px; padding:8px 10px; background:var(--dsw-alias-bg-layer-1,#fff); display:flex; flex-direction:column; gap:6px; }
-      .skw-linkpick input { border:1px solid var(--dsw-alias-border-l1,#e6e7eb); border-radius:6px; padding:5px 8px; font:inherit; font-size:12px; outline:none; }
-      .skw-cand { display:flex; gap:8px; align-items:baseline; padding:5px 7px; border-radius:6px; cursor:pointer; font-size:12px; }
-      .skw-cand:hover { background:var(--dsw-alias-bg-layer-2,#f5f7fb); }
-      .skw-cand .ws { color:var(--dsw-alias-label-tertiary,#9aa1ad); font-size:11px; flex:none; }
-      .skw-cand .t { font-weight:550; flex:none; }
-      .skw-cand .s { color:var(--dsw-alias-label-secondary,#6b7280); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-      .skw-sect { display:flex; align-items:baseline; gap:8px; margin:10px 12px 0; padding-bottom:4px; border-bottom:1px solid var(--dsw-alias-border-l1,#e6e7eb); font-size:11px; font-weight:650; color:var(--dsw-alias-label-secondary,#6b7280); }
-      .skw-sect-x { margin-left:auto; font-weight:500; }
       .skw-empty { padding:20px 12px; text-align:center; color:var(--dsw-alias-label-secondary,#6b7280); font-size:12px; line-height:1.6; white-space:pre-line; }
-      .skw-arch { padding:2px 12px 8px; font-size:11.5px; color:var(--dsw-alias-label-tertiary,#9aa1ad); }
     `;
 
     /** 开关只控制显不显示；默认开，关过一次就记住。 */
@@ -660,28 +637,7 @@ window.__ModuleLoader__.load({
       return latest === undefined || seq >= latest;
     }
 
-    /** 包摘要一句话：监工台最上面那条「机器刚干了什么」。 */
-    function packLine(pack) {
-      if (!pack) return '';
-      const parts = ['最近一包 · ' + (pack.time ? dayStamp(pack.time) : '')];
-      if (pack.destroyed) parts.push('收 ' + pack.destroyed + ' 条料');
-      if (pack.revised && pack.revised.length) parts.push('改 ' + pack.revised.length + ' 稿');
-      if (pack.merged && pack.merged.length) {
-        parts.push('并 ' + pack.merged.map(m => m.drop + '→' + m.keep).join('、'));
-      }
-      if (pack.splits && pack.splits.length) {
-        parts.push('拆出 ' + pack.splits.map(s => s.to).join('、'));
-      }
-      const c = pack.cards || {};
-      const cardBits = [
-        c.issued ? '发 ' + c.issued : '', c.superseded ? '换 ' + c.superseded : '', c.revised ? '改 ' + c.revised : ''
-      ].filter(Boolean).join('/');
-      if (cardBits) parts.push('卡 ' + cardBits);
-      if (pack.failed && pack.failed.length) parts.push('败 ' + pack.failed.length + ' 目');
-      return parts.join(' · ');
-    }
-
-    /** 一轮结束时挂在动作行上面的工作区——监工台。 */
+    /** 一轮结束时挂在动作行上面的工作区——就是这块车间的看板。 */
     function TurnWorkspaceTail(props) {
       const sessionId = props && props.sessionId ? props.sessionId : '';
       const seq = props && Number.isFinite(props.seq) ? props.seq : NaN;
@@ -690,20 +646,10 @@ window.__ModuleLoader__.load({
 
       const [refreshing, setRefreshing] = useState(false);
       const [consolidating, setConsolidating] = useState(false);
-      const [turnsOpen, setTurnsOpen] = useState(() => new Set());
-      const [material, setMaterial] = useState(null); // {matterId, blocks}
-      const [materialBusy, setMaterialBusy] = useState('');
-      const [linkPick, setLinkPick] = useState(null); // {matterId, query, candidates, busy}
-      const [archOpen, setArchOpen] = useState(false);
       const [titleEdit, setTitleEdit] = useState(null);
-      const [tab, setTab] = useState('board');
       const noteTimer = useRef(null);
 
       const data = store.data;
-      const matters = data && Array.isArray(data.matters) ? data.matters : [];
-      const archived = data && Array.isArray(data.archived) ? data.archived : [];
-      const tipStats = data && data.tipStats ? data.tipStats : { total: 0, tokens: 0, budget: 6000, ratio: 0 };
-      const lastPack = data && data.lastPack ? data.lastPack : null;
 
       useEffect(() => {
         if (!sessionId) return;
@@ -738,10 +684,7 @@ window.__ModuleLoader__.load({
               + ' 改 ' + (c.revised || 0) + ' 卡 · 销毁 ' + (result && result.destroyed || 0) + ' 贴士', 6000);
           })
           .catch(error => flashNote('收纳没成：' + ((error && error.message) || ''), 8000))
-          .finally(() => {
-            setConsolidating(false);
-            loadWorkspace(sessionId);
-          });
+          .finally(() => setConsolidating(false));
       }, [sessionId, consolidating, flashNote]);
 
       const refreshFocus = useCallback(() => {
@@ -756,55 +699,10 @@ window.__ModuleLoader__.load({
                 ? '刷新：' + pack.error
                 : '刷新：没有可收的';
             flashNote(text + ' · ' + hhmm(new Date().toISOString()), 5000);
-            loadWorkspace(sessionId);
           })
-          .catch(error => wsPatch({ error: error.message }))
+          .catch(error => flashNote('刷新失败：' + ((error && error.message) || ''), 8000))
           .finally(() => setRefreshing(false));
       }, [sessionId, flashNote]);
-
-      const openMaterial = useCallback((matterId) => {
-        if (material && material.matterId === matterId) { setMaterial(null); return; }
-        setMaterialBusy(matterId);
-        api('workspace.material', { sessionId, matterId })
-          .then(result => setMaterial({ matterId, blocks: result.blocks || [] }))
-          .catch(error => flashNote('查原文失败：' + error.message))
-          .finally(() => setMaterialBusy(''));
-      }, [sessionId, material, flashNote]);
-
-      const openLinkPick = useCallback((matterId) => {
-        if (linkPick && linkPick.matterId === matterId) { setLinkPick(null); return; }
-        setLinkPick({ matterId, query: '', candidates: [], busy: false });
-      }, [linkPick]);
-
-      const runLinkSearch = useCallback((matterId, query) => {
-        const ws = data && data.workspace ? data.workspace.id : '';
-        setLinkPick(prev => prev && prev.matterId === matterId ? { ...prev, query, busy: true } : prev);
-        api('matters.search', { query, exclude: ws + '/' + matterId })
-          .then(result => setLinkPick(prev => prev && prev.matterId === matterId
-            ? { ...prev, candidates: result.candidates || [], busy: false } : prev))
-          .catch(() => setLinkPick(prev => prev && prev.matterId === matterId
-            ? { ...prev, candidates: [], busy: false } : prev));
-      }, [data]);
-
-      const doLink = useCallback((matterId, cand) => {
-        const ws = data && data.workspace ? data.workspace.id : '';
-        api('matters.link', {
-          workspaceId: ws, matterId,
-          otherWorkspaceId: cand.ws, otherMatterId: cand.matter
-        })
-          .then(() => { setLinkPick(null); loadWorkspace(sessionId); flashNote('关联已落：' + cand.title); })
-          .catch(error => flashNote('关联失败：' + error.message));
-      }, [data, sessionId, flashNote]);
-
-      const doUnlink = useCallback((matterId, rel) => {
-        const ws = data && data.workspace ? data.workspace.id : '';
-        api('matters.unlink', {
-          workspaceId: ws, matterId,
-          otherWorkspaceId: rel.ws, otherMatterId: rel.matter
-        })
-          .then(() => { loadWorkspace(sessionId); flashNote('关联已摘'); })
-          .catch(error => flashNote('摘关联失败：' + error.message));
-      }, [data, sessionId, flashNote]);
 
       const saveTitle = useCallback(() => {
         if (!titleEdit) return;
@@ -816,83 +714,8 @@ window.__ModuleLoader__.load({
           .catch(error => flashNote('改标题失败：' + error.message));
       }, [titleEdit, sessionId, flashNote]);
 
-      const toggleTurns = useCallback(matterId => setTurnsOpen(prev => {
-        const next = new Set(prev);
-        if (next.has(matterId)) next.delete(matterId); else next.add(matterId);
-        return next;
-      }), []);
-
       if (!isLatest) return null;
-      if (store.error && !data) return null;
-      if (!store.open && matters.length === 0 && tipStats.total === 0) return null;
-
-      const matterBlock = m => {
-        const ms = m.manuscript;
-        const turns = ms && Array.isArray(ms.turns) ? ms.turns : [];
-        const showTurns = turnsOpen.has(m.id);
-        return h('div', { key: m.id, className: 'skw-matter' },
-          h('div', { className: 'skw-m-head' },
-            h('span', { className: 'skw-m-id' }, m.id),
-            h('span', { className: 'skw-m-title' }, m.title),
-            ms && ms.status ? h('span', { className: 'skw-pill' },
-              h('span', { className: 'd', style: { background: MS_DOT[ms.status] || '#9aa1ad' } }),
-              ms.status) : null,
-            m.card ? h('span', { className: 'skw-pill' }, '卡 ' + statusLabel(m.card.status)) : null,
-            m.tips ? h('span', { className: 'skw-pill' }, '压 ' + m.tips + ' 贴') : null,
-            (m.related || []).map(rel => h('span', {
-              key: rel.ws + '/' + rel.matter, className: 'skw-rel',
-              title: '关联到「' + rel.wsTitle + '」的 ' + rel.matter + '——借鉴只读，点 ✕ 摘掉'
-            },
-              '⇄ ' + rel.matter + '@' + rel.wsTitle.slice(0, 8),
-              h('span', { className: 'x', onClick: () => doUnlink(m.id, rel) }, '✕')))
-          ),
-          ms && ms.summary ? h('div', { className: 'skw-m-sum' }, ms.summary) : null,
-          ms && ms.task ? h('div', { className: 'skw-m-task' }, h('b', null, '任务 '), ms.task) : null,
-          turns.length ? h('div', { className: 'skw-turns' },
-            h('span', { style: { cursor: 'pointer' }, onClick: () => toggleTurns(m.id) },
-              (showTurns ? '▾ ' : '▸ ') + '拐点 ' + turns.length),
-            showTurns ? h('div', { className: 't-list' },
-              turns.map((t, i) => h('div', { key: i, className: 't-row' }, t))) : null
-          ) : null,
-          h('div', { className: 'skw-acts' },
-            h('button', {
-              className: 'skw-b', disabled: materialBusy === m.id,
-              onClick: () => openMaterial(m.id)
-            }, materialBusy === m.id ? '抄原文…' : (material && material.matterId === m.id ? '收起原文' : '查原文')),
-            h('button', { className: 'skw-b', onClick: () => openLinkPick(m.id) },
-              linkPick && linkPick.matterId === m.id ? '收起关联' : '关联到…'),
-            ms ? h('span', { className: 'skw-hint', style: { marginLeft: 'auto' } },
-              '稿 r' + ms.rev + (ms.time ? ' · ' + dayStamp(ms.time) : '')) : null
-          ),
-          material && material.matterId === m.id ? h('div', { className: 'skw-material' },
-            material.blocks.length === 0
-              ? h('div', { className: 'skw-hint' }, '这个目还没有挂接的原文指针。')
-              : material.blocks.map((blk, i) => h('div', { key: i, className: 'blk' },
-                h('div', { className: 'blk-h' }, 'seq ' + blk.seqLo + '~' + blk.seqHi + ' · ' + blk.sessionId.slice(0, 12)),
-                blk.text))) : null,
-          linkPick && linkPick.matterId === m.id ? h('div', { className: 'skw-linkpick' },
-            h('input', {
-              autoFocus: true, placeholder: '搜全区事稿找候选…',
-              value: linkPick.query,
-              onChange: e => runLinkSearch(m.id, e.target.value)
-            }),
-            linkPick.busy ? h('div', { className: 'skw-hint' }, '检索中…') : null,
-            !linkPick.busy && linkPick.query && linkPick.candidates.length === 0
-              ? h('div', { className: 'skw-hint' }, '没搜到沾边的目。') : null,
-            linkPick.candidates.map(cand => h('div', {
-              key: cand.ws + '/' + cand.matter, className: 'skw-cand',
-              onClick: () => doLink(m.id, cand)
-            },
-              h('span', { className: 'ws' }, cand.wsTitle.slice(0, 10)),
-              h('span', { className: 't' }, cand.matter + ' ' + cand.title),
-              h('span', { className: 's' }, cand.summary)
-            ))
-          ) : null
-        );
-      };
-
-      const pct = Math.min(100, Math.round((tipStats.ratio || 0) * 100));
-      const full = tipStats.tokens >= (tipStats.budget || 6000);
+      if (!store.open && !data) return null;
 
       return h('div', { className: 'skw-tail' },
         h('style', null, WS_CSS),
@@ -912,16 +735,6 @@ window.__ModuleLoader__.load({
               onClick: () => data && data.workspace ? setTitleEdit({ value: data.workspace.title || '' }) : null
             }, data && data.workspace && data.workspace.title ? data.workspace.title : '（未命名）'),
             h('button', {
-              className: 'skw-icon' + (tab === 'board' ? ' on' : ''),
-              title: '看板：流转现场',
-              onClick: () => setTab('board')
-            }, '板'),
-            h('button', {
-              className: 'skw-icon' + (tab === 'desk' ? ' on' : ''),
-              title: '监工台：机器刚干了什么、这话哪来的',
-              onClick: () => setTab('desk')
-            }, '稿'),
-            h('button', {
               className: 'skw-icon',
               disabled: refreshing,
               title: refreshing ? '整理中…' : '刷新：把积压的贴士全部收走（有多少收多少）',
@@ -939,37 +752,11 @@ window.__ModuleLoader__.load({
               type: 'button',
               className: 'skw-switch' + (store.open ? ' on' : ''),
               onClick: toggle,
-              title: store.open ? '关：收起工作区' : '开：展开工作区',
+              title: store.open ? '关：收起看板' : '开：展开看板',
               'aria-label': store.open ? '关' : '开'
             }, h('span', { className: 'knob' }))
           ),
-          !store.open ? null : (tab === 'board'
-            ? h('div', { className: 'skw-body' }, h(Panel))
-            : store.error
-            ? h('div', { className: 'skw-empty' }, store.error)
-            : !data
-              ? h('div', { className: 'skw-empty' }, '读取中…')
-              : h('div', { className: 'skw-body' },
-                lastPack ? h('div', { className: 'skw-pack' },
-                  packLine(lastPack),
-                  lastPack.failed && lastPack.failed.length
-                    ? h('span', { className: 'bad' }, '（' + lastPack.failed.length + ' 个目没收成，贴士还在，下包重收）')
-                    : null
-                ) : null,
-                tipStats.total ? h('div', { className: 'skw-pack' },
-                  '圈里还压着 ' + tipStats.total + ' 条贴士（约 ' + tipStats.tokens + '/' + tipStats.budget + ' token' + (full ? '，满了该收了' : '）')
-                ) : null,
-                matters.length === 0 && !lastPack
-                  ? h('div', { className: 'skw-empty' }, '还没有事目。聊着天，贴士攒起来收纳之后，这里会长出「在办哪几件事、各走到哪」。')
-                  : matters.map(matterBlock),
-                archived.length ? h('div', null,
-                  h('div', { className: 'skw-sect', style: { cursor: 'pointer' }, onClick: () => setArchOpen(v => !v) },
-                    h('span', null, (archOpen ? '▾ ' : '▸ ') + '已并的目'),
-                    h('span', { className: 'skw-sect-x' }, archived.length + ' 个')),
-                  archOpen ? h('div', { className: 'skw-arch' },
-                    archived.map(m => h('div', { key: m.id }, m.id + ' ' + m.title + ' → 并入 ' + m.mergedInto))) : null
-                ) : null
-              ))
+          store.open ? h('div', { className: 'skw-body' }, h(Panel, { sessionId })) : null
         )
       );
     }

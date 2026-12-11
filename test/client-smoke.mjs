@@ -69,9 +69,9 @@ const ok = (name, fn) => {
 
 ok('apply 不抛错', () => { module.apply(ctx); });
 
-ok('注册了看板面板和工作区', () => {
-  assert.ok(registry.has('saibo-kanban'), '缺少 conversation.view');
+ok('只有工作区尾巴一个注册面（顶栏入口已撤）', () => {
   assert.ok(registry.has('saibo-workspace-tail'), '缺少工作区 turnTail');
+  assert.ok(!registry.has('saibo-kanban'), 'conversation.view 不该再注册');
 });
 
 const props = {
@@ -95,17 +95,15 @@ for (const [key, entry] of registry) {
   });
 }
 
-// 0.8.28 的教训：草稿箱页签画得挺好，就是没人去请求 drafts.list，于是永远是空的。
-// 状态变量被声明、被渲染，但没有任何地方写它——静态查一遍比真跑界面便宜。
-ok('草稿箱真的去取数据', () => {
-  assert.match(source, /api\('drafts\.list'\)/, '草稿箱没有请求 drafts.list：界面会永远空着');
-  assert.match(source, /setDrafts\(/, 'drafts 状态没有地方写入');
+// 0.8.28 的教训：界面画得挺好但没人去取数——静态查一遍比真跑界面便宜。
+ok('看板真的按车间取数据', () => {
+  assert.match(source, /api\('board'/, '看板没有请求 board：界面会永远空着');
+  assert.match(source, /sessionId/, '看板没带 sessionId：没法分本道和沾边道');
 });
 
-ok('工作区中心卡用摘要当正文', () => {
-  assert.match(source, /skw-tip/, '没有悬浮提示：正文只能常驻显示，中心卡又会撑大');
-  assert.match(source, /onMouseEnter/, '卡片没有悬浮事件');
-  assert.match(source, /data\.focus/, '中心卡没有读工作区摘要');
+ok('监工台的端点全撤了', () => {
+  assert.doesNotMatch(source, /api\('workspace\.material'\)/, '查原文接口还挂着');
+  assert.doesNotMatch(source, /api\('matters\./, '事目摘挂接口还挂着');
 });
 
 console.log(passed + ' 项通过 · 注册 ' + registry.size + ' 个组件');
