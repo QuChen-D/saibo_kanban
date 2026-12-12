@@ -38,14 +38,12 @@ await ok('贴士单独存，append-only', () => {
   assert.equal(appendTip(dir, { text: '   ' }), null, '空内容不落盘');
 });
 
-await ok('解析：事号|一句话；新|标题|一句话；没带签的按新目收', () => {
-  assert.deepEqual(parseTips('e2|断代定了'), [{ mu: 'e2', newMu: '', text: '断代定了' }]);
-  assert.deepEqual(parseTips('新|发卡机制|方向变时换卡'), [{ mu: 'new', newMu: '发卡机制', text: '方向变时换卡' }]);
-  assert.deepEqual(parseTips('杂|今天天气好'), [{ mu: 'new', newMu: '今天天气好', text: '今天天气好' }]);
-  assert.deepEqual(parseTips('- e3|带项目符号的'), [{ mu: 'e3', newMu: '', text: '带项目符号的' }]);
-  assert.deepEqual(parseTips('e4：冒号也行'), [{ mu: 'e4', newMu: '', text: '冒号也行' }]);
-  assert.deepEqual(parseTips('没带签的一句话'), [{ mu: 'new', newMu: '没带签的一句话', text: '没带签的一句话' }]);
+await ok('解析：每行一句只记料；「没有」和排版残片不收', () => {
+  assert.deepEqual(parseTips('断代定了'), [{ text: '断代定了' }]);
+  assert.deepEqual(parseTips('- 带项目符号的'), [{ text: '带项目符号的' }]);
+  assert.deepEqual(parseTips('1. 有序列表也行'), [{ text: '有序列表也行' }]);
   assert.deepEqual(parseTips('- 一' + LF + '- 二').map(t => t.text), ['一', '二']);
+  assert.deepEqual(parseTips('``` src/'), [], '围栏残片不收');
   assert.deepEqual(parseTips('没有'), []);
   assert.deepEqual(parseTips('没有。'), []);
   assert.deepEqual(parseTips(''), []);

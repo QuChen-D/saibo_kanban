@@ -148,6 +148,7 @@ window.__ModuleLoader__.load({
       const [del, setDel] = useState(null);
       const [rackOpen, setRackOpen] = useState(() => new Set());
       const [laneOpen, setLaneOpen] = useState(() => new Set());
+      const [queueOpen, setQueueOpen] = useState(false);
       const [doneOpen, setDoneOpen] = useState(false);
       const fileRef = useRef(null);
       const toastTimer = useRef(null);
@@ -189,7 +190,8 @@ window.__ModuleLoader__.load({
 
       const items = data && Array.isArray(data.items) ? data.items : [];
       const laneDefs = data && Array.isArray(data.lanes) ? data.lanes : [];
-      const stats = data && data.stats ? data.stats : { doneToday: 0, doneTotal: 0 };
+      const stats = data && data.stats ? data.stats : { doneToday: 0, doneLane: 0, doneTotal: 0 };
+      const queue = data && Array.isArray(data.queue) ? data.queue : [];
       const doneRecent = data && Array.isArray(data.doneRecent) ? data.doneRecent : [];
 
       const visible = useMemo(() => {
@@ -343,7 +345,7 @@ window.__ModuleLoader__.load({
           title: '完结的卡回盒不占列；点看最近回盒的',
           onClick: () => setDoneOpen(v => !v)
         },
-          '今日成 ', h('b', null, String(stats.doneToday)), ' · 累计 ', h('b', null, String(stats.doneTotal))),
+          '今日成 ', h('b', null, String(stats.doneToday)), ' · 本道 ', h('b', null, String(stats.doneLane)), ' · 全区 ', h('b', null, String(stats.doneTotal))),
         h('input', {
           className: 'sk-search', placeholder: '搜索标题 / 正文 / 编号',
           value: query, onChange: e => setQuery(e.target.value)
@@ -421,6 +423,14 @@ window.__ModuleLoader__.load({
           detail.item.source && detail.item.source.ref ? h('div', { className: 'sk-field' },
             h('label', null, '挂在事目上'),
             h('div', { style: { fontSize: 12.5, color: 'var(--dsw-alias-label-secondary,#6b7280)' } }, detail.item.source.ref)
+          ) : null,
+          detail.manuscript ? h('div', { className: 'sk-field' },
+            h('label', null, '前文（这卷事稿' + (detail.manuscript.status ? ' · ' + detail.manuscript.status : '') + '）'),
+            h('div', { className: 'sk-body-text' }, detail.manuscript.summary || '（空）'),
+            detail.manuscript.turns && detail.manuscript.turns.length
+              ? h('div', { style: { marginTop: 6, fontSize: 12, color: 'var(--dsw-alias-label-secondary,#6b7280)' } },
+                detail.manuscript.turns.map((turn, i) => h('div', { key: i }, '· ' + turn)))
+              : null
           ) : null,
           h('div', { style: { display: 'flex', gap: 8, flexWrap: 'wrap' } },
             h('select', {
@@ -531,7 +541,21 @@ window.__ModuleLoader__.load({
           quick,
           !data ? h('div', { className: 'sk-empty' }, '读取中…')
             : lanes.length === 0 ? h('div', { className: 'sk-empty' }, '板上还没有活卡。聊起来，事目长出稿卡自然发出来；或在上面快加。')
-              : lanes.map(laneView)
+              : lanes.map(laneView),
+          queue.length ? h('div', { className: 'sk-rack' },
+            h('div', { className: 'sk-rack-bar', onClick: () => setQueueOpen(v => !v) },
+              h('span', null, queueOpen ? '▾' : '▸'),
+              h('span', null, '排队 ' + queue.length + '（工单按与在办事项的相关度排序，工位空了自动补进来）')
+            ),
+            queueOpen ? h('div', { className: 'sk-rack-list' },
+              queue.slice(0, 30).map(item => h('div', {
+                key: item.ref, className: 'sk-rack-card'
+              },
+                h('div', null, item.title),
+                h('div', { className: 'm' }, (item.status || '') + ' · ' + item.ref)
+              ))
+            ) : null
+          ) : null
         ),
         importDialog,
         deleteDialog,
@@ -756,6 +780,8 @@ window.__ModuleLoader__.load({
             }, consolidating ? '…' : '⎘'),
             data && data.sweep ? h('span', { className: 'skw-hint' },
               '回扫 ' + data.sweep.done + '/' + data.sweep.total) : null,
+            data && data.pack && !data.sweep ? h('span', { className: 'skw-hint' },
+              data.pack.stage) : null,
             h('span', { className: 'skw-grow' }),
             store.note ? h('span', { className: 'skw-hint', style: { color: 'var(--dsw-alias-state-warn-primary,#b45309)' } }, store.note) : null,
             h('button', {

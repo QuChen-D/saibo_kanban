@@ -194,7 +194,7 @@ await ok('拐点换卡：方向变了旧卡收回，新卡接在同一根链上'
   } finally { stub.restore(); }
 });
 
-await ok('并目：叫法不同的两个目并成一个，贴士改签', async () => {
+await ok('并目：字面查重自动并（不用模型），贴士改签', async () => {
   const { dataDir, store, ws } = mk(seedMessages);
   appendMatter(dataDir, { workspaceId: ws.id, title: '收纳管线重构' });
   appendMatter(dataDir, { workspaceId: ws.id, title: '收纳管线' });
@@ -203,7 +203,6 @@ await ok('并目：叫法不同的两个目并成一个，贴士改签', async (
     source: { sessionId: 's1', seqLo: 2, seqHi: 3 }
   });
   const stub = stubFetch([
-    'e1|e2',
     '现状：定了走逐目一调\n任务：写删削\n状态：在推进'
   ]);
   try {
@@ -214,6 +213,44 @@ await ok('并目：叫法不同的两个目并成一个，贴士改签', async (
     const ms = manuscriptOf(readManuscripts(dataDir), ws.id, 'e1');
     assert.ok(ms, '稿要落在并后的目上');
     assert.equal(readLinks(dataDir)[0].matterId, 'e1', '挂接行归到并后的目');
+  } finally { stub.restore(); }
+});
+
+await ok('任务写「无」：这事没下文不发卡，完结也不进排队区', async () => {
+  const { dataDir, store, ws } = mk(seedMessages);
+  appendMatter(dataDir, { workspaceId: ws.id, title: '收尾的事' });
+  appendTip(dataDir, {
+    text: '这事当场办完了', mu: 'e1', workspaceId: ws.id,
+    source: { sessionId: 's1', seqLo: 2, seqHi: 3 }
+  });
+  const stub = stubFetch(['现状：这事当场办完收尾了\n任务：无\n状态：完结']);
+  try {
+    const out = await consolidateWorkspace(ctx, store, { sessionId: 's1' }, {});
+    const ms = manuscriptOf(readManuscripts(dataDir), ws.id, 'e1');
+    assert.equal(ms.task, '', '任务写无稿里就是空');
+    assert.equal(ms.status, '完结');
+    assert.equal(out.cards.issued, 0, '没活的事不发卡');
+    assert.equal(out.cards.queued, 0, '完结也不进排队区');
+    const card = [...store.items.values()].find(i => i.source && i.source.ref === ws.id + '/e1');
+    assert.ok(!card, '板上不该有这张卡');
+  } finally { stub.restore(); }
+});
+
+await ok('拉动补位：有稿有活没卡的目，工单进排队区后被拉上来', async () => {
+  const { dataDir, store, ws } = mk(seedMessages);
+  appendMatter(dataDir, { workspaceId: ws.id, title: '排队的活' });
+  appendTip(dataDir, {
+    text: '定了下一步要干的活', mu: 'e1', workspaceId: ws.id,
+    source: { sessionId: 's1', seqLo: 2, seqHi: 3 }
+  });
+  const stub = stubFetch(['现状：在推进\n任务：把排队的活干完\n状态：待动手']);
+  try {
+    const out = await consolidateWorkspace(ctx, store, { sessionId: 's1' }, {});
+    assert.equal(out.cards.issued, 1, '有空位工单被拉上来');
+    const card = [...store.items.values()].find(i => i.source && i.source.ref === ws.id + '/e1');
+    assert.ok(card, '卡拉上板了');
+    assert.equal(card.status, 'todo', '待动手落在待办列');
+    assert.equal(card.body, '把排队的活干完');
   } finally { stub.restore(); }
 });
 
