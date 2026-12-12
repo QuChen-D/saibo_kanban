@@ -37,6 +37,9 @@ export const inject = ['tools', 'webServer'];
 /** 一包贴士的容量（token）。到这儿就切一刀，是人定的批次边界。 */
 const PACK_BUDGET = 5000;
 
+/** 一次删削喂给模型的长编上限（字符）。超出的贴士留到下包——重修时一个目几百条贴士不封顶必死。 */
+const MATERIAL_CAP = 40000;
+
 export function apply(ctx, config) {
   const settings = config && typeof config === 'object' ? config : {};
   const dataDir = typeof settings.dataDir === 'string' && settings.dataDir.trim()
@@ -931,10 +934,11 @@ function clipAssistant(text, cap = 1500) {
 }
 
 /**
- * 长编物化：按贴士的 seq 指针回会话文件抄原文。
+ * 长编物化：按贴士的 seq 指针回会话文件抄原文，按块返回。
  * 同一段 seq 被几条贴士指到就抄一遍——一条料进几个目的长编正是这么实现的。
+ * 返回 [{text, lo, hi}]：收纳入队时按块累加封顶，超出的贴士留到下包。
  */
-function materializeLongform(store, tips) {
+function materializeBlocks(store, tips) {
   const bySession = new Map();
   for (const tip of tips) {
     const src = tip && tip.source;
@@ -964,10 +968,10 @@ function materializeLongform(store, tips) {
       const parts = ['〈seq ' + r.lo + '~' + r.hi + '〉'];
       if (ais.length) parts.push('AI：' + clipAssistant(ais.join(LF + LF)));
       if (users.length) parts.push('用户：' + users.join(LF + LF));
-      blocks.push(parts.join(LF));
+      blocks.push({ text: parts.join(LF), lo: r.lo, hi: r.hi });
     }
   }
-  return blocks.join(LF + LF);
+  return blocks;
 }
 
 /**
@@ -1223,15 +1227,38 @@ async function consolidateInner(ctx, store, args, settings) {
     if (!matter || seen.has(job.matterId)) continue;
     seen.add(job.matterId);
     try {
-      const material = materializeLongform(store, job.tips);
-      if (!material.trim()) { result.failed.push({ matterId: job.matterId, why: 'no-material' }); continue; }
+      // 材料封顶：重修时一个目可能攒几百条贴士，几十万字的长编一次塞给模型必死。
+      // 按 seq 块累加，到顶就停——被截的贴士不进挂接不销毁，下包接着收。
+      const blocks = materializeBlocks(store, job.tips);
+      const used = [];
+      let size = 0;
+      for (const b of blocks) {
+        if (used.length && size + b.text.length > MATERIAL_CAP) break;
+        used.push(b);
+        size += b.text.length;
+      }
+      if (!used.length) { result.failed.push({ matterId: job.matterId, why: 'no-material' }); continue; }
+      const material = used.map(b => b.text).join(LF + LF);
+      // 本包实际进了长编的贴士 = seq 段落在被采用的块里的
+      const batch = job.tips.filter(tip => {
+        const lo = Number(tip.source && tip.source.seqLo), hi = Number(tip.source && tip.source.seqHi);
+        return Number.isFinite(lo) && Number.isFinite(hi)
+          && used.some(b => lo <= b.hi && hi >= b.lo);
+      });
+      if (!batch.length) { result.failed.push({ matterId: job.matterId, why: 'no-material' }); continue; }
       const old = manuscriptOf(readManuscripts(store.dataDir), workspace.id, job.matterId);
       const out = await call({ system: REVISE_PROMPT, user: reviseInput(matter, old, material) });
       const rev = parseRevision(out && out.text ? out.text : '');
-      if (!rev.ok) { result.failed.push({ matterId: job.matterId, why: 'parse' }); continue; }
+      if (!rev.ok) {
+        result.failed.push({
+          matterId: job.matterId,
+          why: out && !out.text ? 'model:' + (out.reason || 'empty') : 'parse'
+        });
+        continue;
+      }
 
       // 拆目：被指认的 seq 段分去新目——贴士改签、新目进队重收；料可共享不劈开
-      let left = job.tips;
+      let left = batch;
       for (const split of rev.splits.slice(0, 3)) {
         const inRanges = tip => {
           const lo = Number(tip.source && tip.source.seqLo), hi = Number(tip.source && tip.source.seqHi);
@@ -1291,11 +1318,48 @@ async function consolidateInner(ctx, store, args, settings) {
   return result;
 }
 
+/**
+ * 有多少收多少：一包收完池里还有就接着收，直到收空或一包零进展。
+ * 重修时贴士是几百轮攒出来的，一包封顶的材料注定收不完——
+ * 包还是那包，只是自动接着切下一刀。结果累加返回。
+ */
+async function drainPacks(ctx, store, args, settings) {
+  const sessionId = typeof args.sessionId === 'string' ? args.sessionId : '';
+  let ran = false;
+  const total = {
+    pack: '', merged: [], revised: [], splits: [], failed: [],
+    destroyed: 0, kept: 0, packs: 0,
+    cards: { issued: 0, superseded: 0, revised: 0, queued: 0 }
+  };
+  for (let i = 0; i < 60; i += 1) {
+    let r;
+    try { r = await consolidateInner(ctx, store, args, settings); }
+    catch (error) {
+      if (error && error.code === 'NO_TIPS') break;
+      throw error;
+    }
+    ran = true;
+    total.packs += 1;
+    total.pack = r.pack;
+    total.merged.push(...(r.merged || []));
+    total.revised.push(...(r.revised || []));
+    total.splits.push(...(r.splits || []));
+    total.failed.push(...(r.failed || []));
+    total.destroyed += r.destroyed || 0;
+    total.kept += r.kept || 0;
+    for (const k of Object.keys(total.cards)) total.cards[k] += (r.cards && r.cards[k]) || 0;
+    // 一包零进展就停：剩下的全是收不动的目，再跑也是白烧钱
+    if (!r.destroyed) break;
+  }
+  if (!ran) throw new BoardError('NO_TIPS', '没有可收的贴士');
+  return total;
+}
+
 /** 收纳：排进这个会话的队，跟定纲串起来，不并发。 */
 export async function consolidateWorkspace(ctx, store, args, settings) {
   const sessionId = typeof args.sessionId === 'string' ? args.sessionId : '';
   if (!sessionId) throw new BoardError('NO_SESSION', '缺少会话 id');
-  return enqueue(sessionId, () => consolidateInner(ctx, store, args, settings));
+  return enqueue(sessionId, () => drainPacks(ctx, store, args, settings));
 }
 
 async function summarizeInner(ctx, store, turnState, args, settings) {
@@ -1329,7 +1393,7 @@ async function summarizeInner(ctx, store, turnState, args, settings) {
     const stale = ids.some(sid => coveredRuleOf(covered, sid) !== HARVEST_RULE);
     if (stale) resetWorkspaceDerived(store, workspace, ids);
     for (const sid of ids) await sweepHistory(ctx, store, settings, sid, workspace);
-    try { return await consolidateInner(ctx, store, { sessionId }, settings); }
+    try { return await drainPacks(ctx, store, { sessionId }, settings); }
     catch (error) { return error && error.code === 'NO_TIPS' ? null : { error: error && error.message }; }
   });
 

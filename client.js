@@ -718,7 +718,8 @@ window.__ModuleLoader__.load({
           .then(result => {
             const c = result && result.cards ? result.cards : {};
             flashNote('收纳完：发 ' + (c.issued || 0) + ' 换 ' + (c.superseded || 0)
-              + ' 改 ' + (c.revised || 0) + ' 卡 · 销毁 ' + (result && result.destroyed || 0) + ' 贴士', 6000);
+              + ' 改 ' + (c.revised || 0) + ' 卡 · 销毁 ' + (result && result.destroyed || 0) + ' 贴士'
+              + (result && result.packs > 1 ? ' · ' + result.packs + ' 包' : ''), 6000);
           })
           .catch(error => flashNote('收纳没成：' + ((error && error.message) || ''), 8000))
           .finally(() => setConsolidating(false));
