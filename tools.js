@@ -5,8 +5,9 @@
  * 写能力不在 AI 手里，就不存在「它会不会去写」这个问题。
  */
 import { DEFAULT_KINDS, STATUSES, BoardError } from './core.js';
-import { readMatters, mattersOfWorkspace } from './lib/matters.js';
-import { readManuscripts, manuscriptOf } from './lib/manuscripts.js';
+import { readMatters, mattersOfWorkspace, resolveMatterId } from './lib/matters.js';
+import { readLinks } from './lib/linklog.js';
+import { readTips } from './lib/tips.js';
 import { readWorkspaces } from './lib/workspaces.js';
 import { buildIndex, searchIndex } from './lib/recall.js';
 
@@ -139,20 +140,33 @@ export function createTools(store, options = {}) {
         const dataDir = options.dataDir;
         if (!dataDir) return { hits: [] };
         const matterRows = readMatters(dataDir);
-        const manuscriptRows = readManuscripts(dataDir);
+        const linkRows = readLinks(dataDir);
+        const tipRows = readTips(dataDir);
         const workspaces = readWorkspaces(dataDir);
         const wsTitle = new Map(workspaces.map(ws => [ws.id, ws.what || ws.title || ws.id]));
+        // 目的检索签名：目名 + 挂着贴士的标题（挂接指针为主，老贴士 mu 兜底）
+        const titlesOf = new Map();
+        const pushTitle = (matterId, label) => {
+          const mu = resolveMatterId(matterRows, matterId);
+          if (!mu || !label) return;
+          const list = titlesOf.get(mu) || [];
+          list.push(label);
+          titlesOf.set(mu, list);
+        };
+        for (const row of linkRows) pushTitle(row.matterId, row.tipTitle);
+        for (const tip of tipRows) {
+          if (tip.mu) pushTitle(tip.mu, tip.title || tip.content || tip.text || '');
+        }
         const items = new Map();
         for (const ws of workspaces) {
           if (ws.state === 'merged') continue;
           for (const m of mattersOfWorkspace(matterRows, ws.id)) {
             const key = ws.id + '/' + m.id;
-            const ms = manuscriptOf(manuscriptRows, ws.id, m.id);
             items.set(key, {
               id: key,
               title: m.title,
-              body: [ms ? ms.summary : '', ...(ms ? ms.turns : [])].join('\n'),
-              updatedAt: ms ? ms.time : m.time
+              body: (titlesOf.get(m.id) || []).slice(-30).join('\n'),
+              updatedAt: m.time
             });
           }
         }

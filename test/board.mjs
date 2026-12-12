@@ -11,7 +11,8 @@ import { normalizeKinds } from '../core.js';
 import { boardView, refreshRelated } from '../index.js';
 import { appendWorkspace } from '../lib/workspaces.js';
 import { appendMatter } from '../lib/matters.js';
-import { appendManuscript } from '../lib/manuscripts.js';
+import { appendTip } from '../lib/tips.js';
+import { appendLinks } from '../lib/linklog.js';
 import { relatedOf } from '../lib/related.js';
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'saibo-kanban-board-'));
@@ -44,16 +45,16 @@ const e1 = appendMatter(dataDir, { workspaceId: 'w-a', title: '收纳管线怎�
 const e2 = appendMatter(dataDir, { workspaceId: 'w-b', title: '贴士池的 token 估算' });
 const e3 = appendMatter(dataDir, { workspaceId: 'w-c', title: '纸箱买多少' });
 
-appendManuscript(dataDir, {
-  matterId: e1.id, workspaceId: 'w-a', rev: 1,
-  summary: '定了线性管线：贴士带签、长编物化、逐目删削',
-  task: '写挂料脚本', status: '在推进', turns: []
+const t1 = appendTip(dataDir, {
+  title: '收纳管线', content: '定了线性管线：贴士带签、逐目折叠', state: 'note',
+  workspaceId: 'w-a', source: { sessionId: 's1', seqLo: 1, seqHi: 2 }
 });
-appendManuscript(dataDir, {
-  matterId: e2.id, workspaceId: 'w-b', rev: 1,
-  summary: '贴士按 token 估算攒包，满了自己收',
-  task: '定估算常数', status: '在推进', turns: []
+appendLinks(dataDir, [{ matterId: e1.id, workspaceId: 'w-a', tipId: t1.id, tipTitle: '收纳管线' }]);
+const t2 = appendTip(dataDir, {
+  title: 'token 估算', content: '贴士按 token 估算攒包，满了自己收', state: 'note',
+  workspaceId: 'w-b', source: { sessionId: 's2', seqLo: 1, seqHi: 2 }
 });
+appendLinks(dataDir, [{ matterId: e2.id, workspaceId: 'w-b', tipId: t2.id, tipTitle: 'token 估算' }]);
 
 await ok('本道在前：本车间的车道排第一个，卡归对道', () => {
   store.record({ title: '活着的卡', kind: 'task', status: 'in_progress', source: { type: 'matter', ref: 'w-a/' + e1.id } }, { by: 'ai', note: '发卡' });

@@ -424,13 +424,21 @@ window.__ModuleLoader__.load({
             h('label', null, '挂在事目上'),
             h('div', { style: { fontSize: 12.5, color: 'var(--dsw-alias-label-secondary,#6b7280)' } }, detail.item.source.ref)
           ) : null,
-          detail.manuscript ? h('div', { className: 'sk-field' },
-            h('label', null, '前文（这卷事稿' + (detail.manuscript.status ? ' · ' + detail.manuscript.status : '') + '）'),
-            h('div', { className: 'sk-body-text' }, detail.manuscript.summary || '（空）'),
-            detail.manuscript.turns && detail.manuscript.turns.length
-              ? h('div', { style: { marginTop: 6, fontSize: 12, color: 'var(--dsw-alias-label-secondary,#6b7280)' } },
-                detail.manuscript.turns.map((turn, i) => h('div', { key: i }, '· ' + turn)))
+          detail.fold ? h('div', { className: 'sk-field' },
+            h('label', null, '折叠（' + (detail.fold.status || '') + '）'),
+            detail.fold.task
+              ? h('div', { className: 'sk-body-text' }, '任务：' + detail.fold.task)
+              : null,
+            detail.fold.openTasks && detail.fold.openTasks.length > 1
+              ? h('div', { style: { marginTop: 4, fontSize: 12, color: 'var(--dsw-alias-label-secondary,#6b7280)' } },
+                '未结任务 ' + detail.fold.openTasks.length + ' 条')
               : null
+          ) : null,
+          detail.ledger && detail.ledger.length ? h('div', { className: 'sk-field' },
+            h('label', null, '前文（贴士流水，按 seq）'),
+            h('div', { style: { fontSize: 12, color: 'var(--dsw-alias-label-secondary,#6b7280)' } },
+              detail.ledger.map((tip, i) => h('div', { key: tip.id || i },
+                '· [' + (tip.state || 'note') + '] ' + (tip.title || tip.content))))
           ) : null,
           h('div', { style: { display: 'flex', gap: 8, flexWrap: 'wrap' } },
             h('select', {
@@ -717,9 +725,9 @@ window.__ModuleLoader__.load({
         api('workspace.consolidate', { sessionId })
           .then(result => {
             const c = result && result.cards ? result.cards : {};
-            flashNote('收纳完：发 ' + (c.issued || 0) + ' 换 ' + (c.superseded || 0)
-              + ' 改 ' + (c.revised || 0) + ' 卡 · 销毁 ' + (result && result.destroyed || 0) + ' 贴士'
-              + (result && result.packs > 1 ? ' · ' + result.packs + ' 包' : ''), 6000);
+            flashNote('收纳完：折叠 ' + (result && result.folded || 0) + ' 线 · 并 ' + (result && result.merged ? result.merged.length : 0)
+              + ' 目 · 发 ' + (c.issued || 0) + ' 改 ' + (c.revised || 0) + ' 卡 · 排队 ' + (c.queued || 0)
+              + (result && result.precedents ? ' · 鉴注 ' + result.precedents : ''), 6000);
           })
           .catch(error => flashNote('收纳没成：' + ((error && error.message) || ''), 8000))
           .finally(() => setConsolidating(false));
