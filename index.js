@@ -16,7 +16,7 @@ import {
 } from './lib/workspaces.js';
 import { fingerprintOf, fingerprintHintOf, fingerprintOfText, fingerprintHintOfText } from './lib/fingerprint.js';
 import {
-  TIP_PROMPT, PRECEDENT_PROMPT, appendTip, estimateTokens, parseTips,
+  TIP_PROMPT, PRECEDENT_PROMPT, appendTip, estimateTokens, isFragmentLine, parseTips,
   readTips, retagTips, tipsOfWorkspace
 } from './lib/tips.js';
 import {
@@ -559,6 +559,8 @@ function fileTips(store, workspaceId, tips, links) {
       }
     }
     if (!mus.length) {
+      // 机械兜底：标题是排版残片（围栏/目录树/标记符）的「新」直接弃——残片不是事
+      if (isFragmentLine(tip.title)) continue;
       const created = appendMatter(store.dataDir, {
         workspaceId, title: String(tip.title || tip.content || '').slice(0, 40)
       });
@@ -1003,8 +1005,12 @@ async function precedentCheck(store, candidate, call) {
     });
   }
   const index = buildIndex(items);
-  const query = String(candidate.fold.cardTitle || candidate.matter.title) + '\n'
-    + String(candidate.fold.task || '');
+  // 查询 = 卡名 + 任务 + 料（这条线最近几条贴士标题）——设计：拿卡的任务+料去撞
+  const query = [
+    String(candidate.fold.cardTitle || candidate.matter.title),
+    String(candidate.fold.task || ''),
+    ...(candidate.ledger || []).slice(-10).map(tip => tip.title || tip.content || '')
+  ].join('\n');
   // 鉴库里每条都是警报，没有「泛词」这回事——minIdf 归零，不然小库永远撞不中
   const hits = searchIndex(index, items, [{ text: query, weight: 1 }],
     { limit: 3, threshold: PRECEDENT_THRESHOLD, minIdf: 0 });
