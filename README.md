@@ -26,23 +26,39 @@
 
 ## 安装
 
-**npm**
+**DSH**
 
 ```bash
 dsh plugin --profile web add saibo-kanban
-```
-
-**GitHub 源码**
-
-```bash
-dsh plugin --profile web add github:QuChen-D/saibo_kanban
+# 或源码：dsh plugin --profile web add github:QuChen-D/saibo_kanban
 ```
 
 **在 DSH 里操作**：左侧「插件」→ 添加插件 → 安装第三方插件 → 输入 `saibo-kanban`。
 
+**Devin**（同一个包，接入口是 MCP + 技能，零配置）
+
+```bash
+devin plugins install QuChen-D/saibo_kanban
+```
+
+装完自动得到：`saibo` MCP 工具组（board_view / record_turn / consolidate 等 7 个）
++ `/saibo-kanban:saibo-board` 技能 + 使用规则。贴士由 Devin 自蒸馏，
+**不需要任何 API key**；要共享 DeepSeek 判官就在环境里加 `DEEPSEEK_API_KEY`。
+
+只想接 MCP 不装插件的话：
+
+```bash
+devin mcp add saibo -- npx -y saibo-kanban saibo-mcp
+```
+
+**人（CLI）**：`saibo-board list / show / update / search` —— 直接操作台账。
+
 ## 数据
 
-存放在 `$DSH_HOME/saibo_kanban/records.jsonl`（只追加），可用 `config.dataDir` 改。
+默认存放在 `$DSH_HOME/saibo_kanban/records.jsonl` 等 JSONL（只追加）。
+- DSH 侧：`config.dataDir` 可改
+- Devin 侧：插件用 `${PLUGIN_DATA}`（Devin 给的持久目录，升级不丢、卸载自清）；
+  想跟 DSH 同一本账就在 MCP env 里设 `SAIBO_DATA_DIR` 指到 DSH 的目录
 卸载插件不删除数据。
 
 ## 怎么用
