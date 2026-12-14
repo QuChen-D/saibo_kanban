@@ -107,7 +107,7 @@ try {
     assert.equal(init.result.serverInfo.name, 'saibo-kanban');
     client.call('notifications/initialized', {}).catch(() => {});
     const list = await client.call('tools/list', {});
-    assert.equal(list.result.tools.length, 6);
+    assert.equal(list.result.tools.length, 7);
   });
 
   await ok('record_turn：贴士落盘、工作区自立、seq 计数', async () => {
@@ -147,6 +147,19 @@ try {
     const card = view.items.find(i => i.source && i.source.ref && i.source.ref.startsWith(view.lanes[0].id + '/'));
     assert.ok(card, '卡还在板上');
     assert.equal(card.status, 'in_review', '毕对上任务 → 待评审');
+  });
+
+  await ok('自蒸馏路径：tips 参数直落台账，全程零 API', async () => {
+    const out = await client.tool('record_turn', {
+      sessionId: 'dev-2',
+      tips: 'TASK | 殷鉴层 | 被否路径进鉴库当抗体' + LF + 'RULE | 实验脚本 | 脚本只验证思路不搬进产品'
+    });
+    assert.equal(out.ok, true);
+    assert.equal(out.tips, 2);
+    const tips = readTips(dir);
+    assert.ok(tips.some(t => t.state === 'rule' && t.title === '实验脚本'), 'rule 态要落');
+    const ws2 = workspaceForSession(dir, 'dev-2');
+    assert.ok(ws2, 'dev-2 自立工作区');
   });
 
   await ok('card_show：折叠产物+贴士流水都带上', async () => {

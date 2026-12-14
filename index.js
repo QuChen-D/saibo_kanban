@@ -994,7 +994,6 @@ const PRECEDENT_THRESHOLD = 1.5;
  * 鉴注是锦上添花，不能因为它挡住发卡。
  */
 async function precedentCheck(store, candidate, call) {
-  if (typeof call !== 'function') return '';
   const pool = precedentPool(store);
   if (!pool.length) return '';
   const items = new Map();
@@ -1015,6 +1014,12 @@ async function precedentCheck(store, candidate, call) {
   const hits = searchIndex(index, items, [{ text: query, weight: 1 }],
     { limit: 3, threshold: PRECEDENT_THRESHOLD, minIdf: 0 });
   if (!hits.length) return '';
+  // 判官不在岗（没 key）：命中了就挂原判词——不解读但提醒还在，偏向多留
+  if (typeof call !== 'function') {
+    const top = hits[0].item;
+    return '（未判，原判词）' + (top.title || '') + '：'
+      + String(top.body || '').slice(0, 200);
+  }
   const verdicts = hits.map(hit => '- ' + (hit.item.title || '') + ': '
     + String(hit.item.body || '').slice(0, 200)).join(LF);
   try {
@@ -1630,8 +1635,15 @@ export async function harvestTurn(store, { workspaceId, sessionId, pair, started
   const tips = parseTips(out.text);
   // 模型说「没有」也是收过了——水位线照样往前推，下轮不重复收
   if (!tips.length) { trace('skip', { why: 'parse-empty' }); return []; }
+  return settleTips(store, { workspaceId, sessionId, pair, startedAt }, tips, trace);
+}
 
-  // 归卷：贴士标题+内容去检索目表——挂上/多挂/开新，全是脚本活
+/**
+ * 贴士落台账的纯脚本段（宿主无关）：解析好的贴士 → 归卷 → 本体+挂接行。
+ * Devin 自蒸馏路径直接调它——模型那步在宿主侧被 Devin 自己顶掉了，零 API。
+ */
+export function settleTips(store, { workspaceId, sessionId, pair, startedAt }, tips, trace) {
+  trace = trace || (() => {});
   const filed = fileTips(store, workspaceId, tips);
   const turnStartedAt = new Date(startedAt || Date.now()).toISOString();
   const idOf = new Map();

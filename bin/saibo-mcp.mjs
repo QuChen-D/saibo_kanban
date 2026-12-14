@@ -20,9 +20,10 @@ import { Store, defaultDataDir } from '../store.js';
 import { normalizeKinds } from '../core.js';
 import { createTools } from '../tools.js';
 import {
-  boardView, consolidateWorkspace, autoConsolidate, harvestTurn,
+  boardView, consolidateWorkspace, autoConsolidate, harvestTurn, settleTips,
   foldMatter, ledgerOfMatter, callModel
 } from '../index.js';
+import { TIP_PROMPT, parseTips } from '../lib/tips.js';
 import { workspaceForSession, appendWorkspace, newWorkspaceId } from '../lib/workspaces.js';
 import { fingerprintOfText } from '../lib/fingerprint.js';
 
@@ -126,13 +127,19 @@ const TOOLS = [
     }, required: ['id'] }
   },
   {
+    name: 'tip_spec',
+    description: '贴士的书写规范（收贴士提示词原文）——自己蒸馏贴士前先拿这个看格式',
+    inputSchema: { type: 'object', properties: {} }
+  },
+  {
     name: 'record_turn',
-    description: '记一回合：喂 {assistant, user}，引擎收贴士→归卷→攒够自动收纳。每轮干完活调一次。',
+    description: '记一回合。两条路：① 你自己把回合蒸馏成贴士，tips 传 STATE|TITLE|CONTENT 行（推荐，零 API，规范见 tip_spec）；② 只传 user+assistant 原文，交给 API 模型收（要有 key）。贴士落台账后归卷，攒够自动收纳。',
     inputSchema: { type: 'object', properties: {
       sessionId: { type: 'string', description: '会话/工作区标识，同一对话用同一个' },
       user: { type: 'string', description: '这轮用户说的' },
-      assistant: { type: 'string', description: '这轮助手输出的' }
-    }, required: ['sessionId', 'user'] }
+      assistant: { type: 'string', description: '这轮助手输出的' },
+      tips: { type: 'string', description: '你自己蒸馏的贴士：每行 STATE | TITLE | CONTENT' }
+    }, required: ['sessionId'] }
   },
   {
     name: 'consolidate',
@@ -168,22 +175,29 @@ async function callTool(name, args) {
       }
       return out;
     }
+    case 'tip_spec':
+      return { prompt: TIP_PROMPT, format: 'STATE | TITLE | CONTENT（一行一条）', states: ['NOTE', 'TASK', 'DONE', 'SHELVED', 'BLOCKED', 'RULE'] };
     case 'record_turn': {
       const sid = String(args.sessionId || '').trim();
       const user = String(args.user || '').trim();
       const assistant = String(args.assistant || '').trim();
-      if (!sid || !user) return { ok: false, error: 'sessionId 和 user 不能空' };
-      const ws = ensureWorkspace(sid, user);
+      const tipsText = String(args.tips || '').trim();
+      if (!sid) return { ok: false, error: 'sessionId 不能空' };
+      if (!user && !tipsText) return { ok: false, error: 'user 和 tips 至少给一个' };
+      const ws = ensureWorkspace(sid, user || tipsText.slice(0, 60));
       const seq = nextSeq(sid);
       appendTranscript(sid, [
         { seq, role: 'assistant', text: assistant, time: new Date().toISOString() },
         { seq, role: 'user', text: user, time: new Date().toISOString() }
       ]);
-      const texts = await harvestTurn(
-        store,
-        { workspaceId: ws.id, sessionId: sid, pair: { assistant, user, seqLo: seq, seqHi: seq } },
-        call
-      );
+      const pair = { assistant, user, seqLo: seq, seqHi: seq };
+      let texts;
+      if (tipsText) {
+        // 自蒸馏：Devin 自己就是模型——它写的贴士解析后直接落台账，零 API
+        texts = settleTips(store, { workspaceId: ws.id, sessionId: sid, pair }, parseTips(tipsText));
+      } else {
+        texts = await harvestTurn(store, { workspaceId: ws.id, sessionId: sid, pair }, call);
+      }
       // 攒够一包自动收——跟 DSH 那条 autoConsolidate 一个引擎（早退返回 null 不是 promise）
       const packed = await Promise.resolve(autoConsolidate(fakeCtx, store, {}, sid)).catch(() => null);
       return { ok: true, workspace: ws.id, seq, tips: texts ? texts.length : 0, texts: texts || [], packed: Boolean(packed) };
