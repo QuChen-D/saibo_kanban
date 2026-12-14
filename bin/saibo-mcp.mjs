@@ -28,6 +28,7 @@ import { workspaceForSession, appendWorkspace, newWorkspaceId } from '../lib/wor
 import { fingerprintOfText } from '../lib/fingerprint.js';
 
 const LF = String.fromCharCode(10);
+const pkg = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
 const dataDir = process.env.SAIBO_DATA_DIR || defaultDataDir();
 const apiKey = process.env.SAIBO_DEEPSEEK_KEY || process.env.DEEPSEEK_API_KEY || '';
 const base = process.env.SAIBO_BASE_URL || 'https://api.deepseek.com';
@@ -229,7 +230,7 @@ async function handle(msg) {
         reply(id, {
           protocolVersion: '2024-11-05',
           capabilities: { tools: {} },
-          serverInfo: { name: 'saibo-kanban', version: '0.11.0' }
+          serverInfo: { name: 'saibo-kanban', version: pkg.version }
         });
         return;
       case 'ping':
