@@ -26,6 +26,7 @@ import {
 import { TIP_PROMPT, parseTips } from '../lib/tips.js';
 import { workspaceForSession, appendWorkspace, newWorkspaceId } from '../lib/workspaces.js';
 import { fingerprintOfText } from '../lib/fingerprint.js';
+import { startBoardServer } from '../lib/board-http.mjs';
 
 const LF = String.fromCharCode(10);
 const pkg = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
@@ -56,6 +57,20 @@ const fakeCtx = {
     return null;
   }
 };
+
+/**
+ * 看板页内嵌在 MCP 进程里：Devin 没有 UI 挂载面，浏览器标签页就是
+ * 「边对话边看看板」的落点。会话起→server 起→页就有；SAIBO_NO_PAGE=1 关掉。
+ * 端口被占自动顺延（多会话各起各的）。
+ */
+let boardUrl = '';
+if (process.env.SAIBO_NO_PAGE !== '1') {
+  const started = await startBoardServer({
+    store, dataDir, apiKey,
+    port: Number(process.env.SAIBO_SERVE_PORT || 3210)
+  });
+  boardUrl = started.url;
+}
 
 /** Devin 会话的 seq 计数：每会话一条递增流水，seq 指针才有处指。 */
 function seqFile() { return path.join(dataDir, 'devin-seq.json'); }
@@ -154,8 +169,11 @@ const TOOLS = [
 async function callTool(name, args) {
   args = args || {};
   switch (name) {
-    case 'board_view':
-      return boardView(store, { sessionId: String(args.sessionId || '') });
+    case 'board_view': {
+      const out = boardView(store, { sessionId: String(args.sessionId || '') });
+      if (boardUrl) out.boardUrl = boardUrl;
+      return out;
+    }
     case 'board_search':
       return readTools.board_search.execute({ query: args.query || '', limit: args.limit }, {});
     case 'board_brief':
@@ -230,7 +248,10 @@ async function handle(msg) {
         reply(id, {
           protocolVersion: '2024-11-05',
           capabilities: { tools: {} },
-          serverInfo: { name: 'saibo-kanban', version: pkg.version }
+          serverInfo: { name: 'saibo-kanban', version: pkg.version },
+          instructions: boardUrl
+            ? '赛博看板页面已随本会话起在 ' + boardUrl + ' —— 把这个网址给用户，边对话边在浏览器看板。'
+            : '赛博看板 MCP 已起（看板页未开启）。'
         });
         return;
       case 'ping':
