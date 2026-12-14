@@ -26,7 +26,7 @@ import {
 import { TIP_PROMPT, parseTips } from '../lib/tips.js';
 import { workspaceForSession, appendWorkspace, newWorkspaceId } from '../lib/workspaces.js';
 import { fingerprintOfText } from '../lib/fingerprint.js';
-import { startBoardServer } from '../lib/board-http.mjs';
+import { startBoardServer, notifyBoard } from '../lib/board-http.mjs';
 
 const LF = String.fromCharCode(10);
 const pkg = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
@@ -219,12 +219,14 @@ async function callTool(name, args) {
       }
       // 攒够一包自动收——跟 DSH 那条 autoConsolidate 一个引擎（早退返回 null 不是 promise）
       const packed = await Promise.resolve(autoConsolidate(fakeCtx, store, {}, sid)).catch(() => null);
+      notifyBoard();
       return { ok: true, workspace: ws.id, seq, tips: texts ? texts.length : 0, texts: texts || [], packed: Boolean(packed) };
     }
     case 'consolidate': {
       const sid = String(args.sessionId || '').trim();
       if (!sid) return { ok: false, error: 'sessionId 不能空' };
       const out = await consolidateWorkspace(fakeCtx, store, { sessionId: sid }, {});
+      notifyBoard();
       return { ok: true, ...out };
     }
     default:
