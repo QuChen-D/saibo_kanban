@@ -43,7 +43,8 @@
   ],
   "bin": {
     "saibo-board": "bin/board.mjs",
-    "saibo-mcp": "bin/saibo-mcp.mjs"
+    "saibo-mcp": "bin/saibo-mcp.mjs",
+    "saibo-serve": "bin/serve.mjs"
   },
   "dsh": {
     "bundle": {

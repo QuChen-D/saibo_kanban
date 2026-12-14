@@ -53,6 +53,15 @@ devin mcp add saibo -- npx -y saibo-kanban saibo-mcp
 
 **人（CLI）**：`saibo-board list / show / update / search` —— 直接操作台账。
 
+**人（独立页面）**：Devin 侧没有宿主前端，看板页面用独立 server 看——
+它复用同一份 client.js，跟 DSH 里长得一样：
+
+```bash
+npx -y saibo-kanban saibo-serve          # http://localhost:3210，页面要联网取 React CDN
+SAIBO_DATA_DIR=<台账目录> npx -y saibo-kanban saibo-serve   # 指到插件的 PLUGIN_DATA 目录
+SAIBO_SERVE_PORT=8080 npx -y saibo-kanban saibo-serve      # 换端口
+```
+
 ## 数据
 
 默认存放在 `$DSH_HOME/saibo_kanban/records.jsonl` 等 JSONL（只追加）。

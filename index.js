@@ -117,7 +117,7 @@ export function apply(ctx, config) {
   }), 'saibo-kanban: /saibo-kanban/api');
 }
 
-async function dispatch(ctx, store, settings, turnState, method, args) {
+export async function dispatch(ctx, store, settings, turnState, method, args) {
   switch (method) {
     case 'list': {
       const result = store.list({ limit: 2000 });
@@ -647,6 +647,7 @@ const sweepState = new Map();
 
 /** 收纳进度（内存态）：收纳中 → 发卡 x 张，界面轮询时拿来画全程进度。 */
 const packState = new Map();
+export { sweepState, packState };
 
 function sessionsRoot(store) {
   return path.join(path.dirname(store.dataDir), 'sessions');
