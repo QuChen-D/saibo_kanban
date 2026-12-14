@@ -40,7 +40,8 @@
     "LICENSE"
   ],
   "bin": {
-    "saibo-board": "bin/board.mjs"
+    "saibo-board": "bin/board.mjs",
+    "saibo-mcp": "bin/saibo-mcp.mjs"
   },
   "dsh": {
     "bundle": {
@@ -53,7 +54,7 @@
   },
   "scripts": {
     "check": "node --check index.js && node --check core.js && node --check store.js && node --check tools.js",
-    "test": "node test/bom.mjs && node test/client-smoke.mjs && node test/fingerprint.mjs && node test/run.mjs && node test/workspace.mjs && node test/summarize.mjs && node test/tips.mjs && node test/harvest.mjs && node test/harvest-disk.mjs && node test/consolidate.mjs && node test/board.mjs && node test/layout.mjs",
+    "test": "node test/bom.mjs && node test/client-smoke.mjs && node test/fingerprint.mjs && node test/run.mjs && node test/workspace.mjs && node test/summarize.mjs && node test/tips.mjs && node test/harvest.mjs && node test/harvest-disk.mjs && node test/consolidate.mjs && node test/board.mjs && node test/layout.mjs && node test/mcp.mjs",
     "import": "node bin/import.mjs"
   },
   "repository": {

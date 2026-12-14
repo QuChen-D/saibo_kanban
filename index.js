@@ -806,7 +806,7 @@ function liveCardFor(store, workspaceId, matterId) {
  * 目的贴士台账：挂接指针 + 老贴士的 mu 字段（兼容）两边并集，按 seq 排序。
  * 贴士本体在 tips.jsonl 只存一次；index.jsonl 的挂接行说它归谁。
  */
-function ledgerOfMatter(store, workspaceId, matterId, matterRows, tipRows, linkRows) {
+export function ledgerOfMatter(store, workspaceId, matterId, matterRows, tipRows, linkRows) {
   const links = linkRows || readLinks(store.dataDir);
   const tips = tipRows || readTips(store.dataDir);
   const matters = matterRows || readMatters(store.dataDir);
@@ -842,7 +842,7 @@ function jaccardText(a, b) {
  * 覆盖 = 查重定身份，时间定胜负：毕贴士先查重对目内未结任务，对上才覆盖；
  * 对不上谁都不踩（误关任务的代价是赖在板上——偏向多留）。
  */
-function foldMatter(ledger) {
+export function foldMatter(ledger) {
   let status = 'todo';
   const openTasks = [];
   let taskSeq = -1;
@@ -1039,7 +1039,8 @@ async function pullQueue(store, workspaceId, result, call) {
     for (const c of rankQueue(store, workspaceId, queueCandidates(store, workspaceId))) {
       if (slots <= 0) break;
       const warn = await precedentCheck(store, c, call);
-      const body = String(c.fold.task || '').slice(0, 1800)
+      const last = c.ledger && c.ledger.length ? c.ledger[c.ledger.length - 1] : null;
+      const body = String(c.fold.task || (last && (last.content || last.text)) || '').slice(0, 1800)
         + (warn ? LF + LF + '⚠ 鉴注：' + warn : '');
       store.record({
         title: c.fold.cardTitle || c.matter.title, kind: 'task',
@@ -1073,12 +1074,14 @@ function issueCard(store, workspaceId, matter, fold, result) {
     const title = fold.cardTitle || matter.title;
     const body = String(fold.task || '').slice(0, 1800);
     const wantStatus = fold.status;
-    if (fold.status === 'backlog' || !body.trim()) {
+    // 搁架只认 backlog；待评审的任务本来就是空的，不能拿空 body 当搁架判据
+    if (wantStatus === 'backlog') {
       if (live.status !== 'backlog') patch.status = 'backlog';
     } else if (wantStatus !== 'done' && live.status !== wantStatus) {
       patch.status = wantStatus;
     }
     if (title && live.title !== title) patch.title = title;
+    // body 空就不动：待评审时留着最后的任务文给人看
     if (body && live.body !== body) patch.body = body;
     if (Object.keys(patch).length) {
       store.update(live.id, patch, { expectedRev: live.rev, by: 'ai', note: '跟随折叠' });
@@ -1430,7 +1433,7 @@ function enqueue(sessionId, task) {
  *
  * 不阻塞对话：收纳要跑几个来回，出结果了前端下次拉工作区就能看见。
  */
-function autoConsolidate(ctx, store, settings, sessionId) {
+export function autoConsolidate(ctx, store, settings, sessionId) {
   if (!sessionId) return null;
   if (!settings || settings.workspaceSummaryModel === false) return null;
   const workspace = workspaceForSession(store.dataDir, sessionId);
@@ -1560,7 +1563,7 @@ function pendingPair(store, session, event) {
  * 调一次模型；失败只回原因，不抛。messages 就是 OpenAI 那套 { role, content }。
  * maxTokens 要按用途给：压摘要照 DSH 给到 headroom（65536），写卡片几千就够。
  */
-async function callModel({ base, model, key, messages, timeoutMs, maxTokens }) {
+export async function callModel({ base, model, key, messages, timeoutMs, maxTokens }) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs || 30000);
   try {
@@ -1601,6 +1604,63 @@ async function callModel({ base, model, key, messages, timeoutMs, maxTokens }) {
  * 下一轮就能直接挂它。不设排除项：宁繁勿略，被否掉的方案也要记。
  * 失败一律静默，但要留排查记录。
  */
+/**
+ * 引擎入口（宿主无关）：一回合 → 收贴士 → 归卷落台账。
+ * call 是宿主注入的模型调用 {system,user} → {text,reason}；
+ * 返回这轮贴士的检索文本（顺带检索当查询用），null=没收成。
+ * DSH 走 harvestTips，Devin/MCP 直接调这个——引擎只有一份。
+ */
+export async function harvestTurn(store, { workspaceId, sessionId, pair, startedAt }, call, trace) {
+  trace = trace || (() => {});
+  const user = String((pair && pair.user) || '').trim();
+  const assistant = String((pair && pair.assistant) || '').trim();
+  if (!user) { trace('skip', { why: 'no-user' }); return null; }
+  if (!workspaceId) { trace('skip', { why: 'no-workspace' }); return null; }
+  if (typeof call !== 'function') { trace('skip', { why: 'no-call' }); return null; }
+
+  const out = await call({
+    system: TIP_PROMPT,
+    user: [
+      '【这一回合里助手和工具的输出】', assistant || '（这是第一轮，还没有助手的回复）', '',
+      '【这一轮用户说的】', user
+    ].join(LF)
+  });
+  if (!out || !out.text) { trace('skip', { why: 'empty-model', reason: out && out.reason }); return null; }
+
+  const tips = parseTips(out.text);
+  // 模型说「没有」也是收过了——水位线照样往前推，下轮不重复收
+  if (!tips.length) { trace('skip', { why: 'parse-empty' }); return []; }
+
+  // 归卷：贴士标题+内容去检索目表——挂上/多挂/开新，全是脚本活
+  const filed = fileTips(store, workspaceId, tips);
+  const turnStartedAt = new Date(startedAt || Date.now()).toISOString();
+  const idOf = new Map();
+  const linkRows = [];
+  const texts = [];
+  for (const f of filed) {
+    // 贴士本体只存一次——多挂就多几行指针，料不复制
+    if (!idOf.has(f.tip)) {
+      const rec = appendTip(store.dataDir, {
+        title: f.tip.title, content: f.tip.content, state: f.tip.state,
+        workspaceId, time: new Date().toISOString(),
+        source: { sessionId, turnStartedAt, seqLo: pair.seqLo ?? null, seqHi: pair.seqHi ?? null }
+      });
+      if (!rec) continue;
+      idOf.set(f.tip, rec.id);
+    }
+    linkRows.push({
+      matterId: f.mu, workspaceId, pack: '',
+      sessionId, seqLo: pair.seqLo ?? null, seqHi: pair.seqHi ?? null,
+      tipId: idOf.get(f.tip), tipTitle: f.tip.title || ''
+    });
+    const label = (f.tip.title || '') + ' ' + (f.tip.content || '');
+    if (!texts.includes(label)) texts.push(label);
+  }
+  if (linkRows.length) appendLinks(store.dataDir, linkRows);
+  trace('done', { tips: idOf.size, links: linkRows.length });
+  return texts;
+}
+
 async function harvestTips(ctx, store, settings, sessionId, workspace, pair, startedAt) {
   const workspaceId = workspace && workspace.id;
   const trace = (stage, extra) => {
@@ -1631,50 +1691,11 @@ async function harvestTips(ctx, store, settings, sessionId, workspace, pair, sta
 
     const base = settings.workspaceSummaryBaseUrl || 'https://api.deepseek.com';
     const model = settings.workspaceSummaryModelName || 'deepseek-chat';
-    const out = await callModel({
+    const call = input => callModel({
       base, model, key, timeoutMs: 300000, maxTokens: 8000,
-      messages: [
-        { role: 'system', content: TIP_PROMPT },
-        { role: 'user', content: [
-          '【这一回合里助手和工具的输出】', assistant || '（这是第一轮，还没有助手的回复）', '',
-          '【这一轮用户说的】', user
-        ].join(LF) }
-      ]
+      messages: [{ role: 'system', content: input.system }, { role: 'user', content: input.user }]
     });
-    if (!out.text) { trace('skip', { why: 'empty-model', reason: out.reason }); return; }
-
-    const tips = parseTips(out.text);
-    // 模型说「没有」也是收过了——水位线照样往前推，下轮不重复收
-    if (!tips.length) { trace('skip', { why: 'parse-empty' }); return []; }
-
-    // 归卷：贴士标题+内容去检索目表——挂上/多挂/开新，全是脚本活
-    const filed = fileTips(store, workspaceId, tips);
-    const turnStartedAt = new Date(startedAt || Date.now()).toISOString();
-    const idOf = new Map();
-    const linkRows = [];
-    const texts = [];
-    for (const f of filed) {
-      // 贴士本体只存一次——多挂就多几行指针，料不复制
-      if (!idOf.has(f.tip)) {
-        const rec = appendTip(store.dataDir, {
-          title: f.tip.title, content: f.tip.content, state: f.tip.state,
-          workspaceId, time: new Date().toISOString(),
-          source: { sessionId, turnStartedAt, seqLo: pair.seqLo ?? null, seqHi: pair.seqHi ?? null }
-        });
-        if (!rec) continue;
-        idOf.set(f.tip, rec.id);
-      }
-      linkRows.push({
-        matterId: f.mu, workspaceId, pack: '',
-        sessionId, seqLo: pair.seqLo ?? null, seqHi: pair.seqHi ?? null,
-        tipId: idOf.get(f.tip), tipTitle: f.tip.title || ''
-      });
-      const label = (f.tip.title || '') + ' ' + (f.tip.content || '');
-      if (!texts.includes(label)) texts.push(label);
-    }
-    if (linkRows.length) appendLinks(store.dataDir, linkRows);
-    trace('done', { tips: idOf.size, links: linkRows.length });
-    return texts;
+    return await harvestTurn(store, { workspaceId, sessionId, pair, startedAt }, call, trace);
   } catch (error) {
     trace('error', { message: error && error.message ? error.message : 'unknown' });
   }
