@@ -64,12 +64,13 @@ SAIBO_DATA_DIR=<台账目录> npx -y saibo-kanban saibo-serve   # 指到插件�
 SAIBO_SERVE_PORT=8080 npx -y saibo-kanban saibo-serve      # 换端口
 ```
 
-要开机自起就把一行 `.cmd` 丢进 `shell:startup`（Windows）：
+要**开机自起**（脱离会话活着）有两种装法，路径都自解析：
 
-```cmd
-set SAIBO_DATA_DIR=<PLUGIN_DATA 路径>
-set SAIBO_SERVE_PORT=3210
-start "" /min node "<repo>\bin\serve.mjs"
+```bash
+npx -y saibo-kanban saibo-serve --install      # CLI：装系统自启 + 立刻起一份
+npx -y saibo-kanban saibo-serve --uninstall    # 卸
+# Devin 插件里更简单：让 agent 调 saibo.board_autostart（action=install）
+# ——MCP 进程自己知道 PLUGIN_ROOT/PLUGIN_DATA，零手填
 ```
 
 页面更新走 SSE 推送（写操作落账即推），跨进程写也推（fs.watch），

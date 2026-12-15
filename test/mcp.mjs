@@ -102,12 +102,12 @@ const client = mcpClient({
 });
 
 try {
-  await ok('initialize 握手 + tools/list 六个工具', async () => {
+  await ok('initialize 握手 + tools/list 八个工具', async () => {
     const init = await client.call('initialize', { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 't', version: '0' } });
     assert.equal(init.result.serverInfo.name, 'saibo-kanban');
     client.call('notifications/initialized', {}).catch(() => {});
     const list = await client.call('tools/list', {});
-    assert.equal(list.result.tools.length, 7);
+    assert.equal(list.result.tools.length, 8);
   });
 
   await ok('record_turn：贴士落盘、工作区自立、seq 计数', async () => {

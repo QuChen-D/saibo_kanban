@@ -16,6 +16,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import readline from 'node:readline';
+import { fileURLToPath } from 'node:url';
 import { Store, defaultDataDir } from '../store.js';
 import { normalizeKinds } from '../core.js';
 import { createTools } from '../tools.js';
@@ -27,6 +28,7 @@ import { TIP_PROMPT, parseTips } from '../lib/tips.js';
 import { workspaceForSession, appendWorkspace, newWorkspaceId } from '../lib/workspaces.js';
 import { fingerprintOfText } from '../lib/fingerprint.js';
 import { startBoardServer, notifyBoard } from '../lib/board-http.mjs';
+import { installAutostart, uninstallAutostart } from '../lib/autostart.mjs';
 
 const LF = String.fromCharCode(10);
 const pkg = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
@@ -163,6 +165,13 @@ const TOOLS = [
     inputSchema: { type: 'object', properties: {
       sessionId: { type: 'string' }
     }, required: ['sessionId'] }
+  },
+  {
+    name: 'board_autostart',
+    description: '看板页常跑化：装/卸系统自启服务（脱离会话活着）。装完开机自动起，URL 固定 3210——用户要「重启后板也在」才用，默认不用装',
+    inputSchema: { type: 'object', properties: {
+      action: { type: 'string', description: 'install 装 | uninstall 卸' }
+    }, required: ['action'] }
   }
 ];
 
@@ -228,6 +237,22 @@ async function callTool(name, args) {
       const out = await consolidateWorkspace(fakeCtx, store, { sessionId: sid }, {});
       notifyBoard();
       return { ok: true, ...out };
+    }
+    case 'board_autostart': {
+      const action = String(args.action || '').trim();
+      const script = process.env.PLUGIN_ROOT
+        ? path.join(process.env.PLUGIN_ROOT, 'bin', 'serve.mjs')
+        : fileURLToPath(new URL('./serve.mjs', import.meta.url));
+      const ledgerDir = process.env.PLUGIN_DATA || dataDir;
+      if (action === 'install') {
+        const r = installAutostart({ dataDir: ledgerDir, script, port: 3210 });
+        return { ok: true, file: r.file, url: 'http://localhost:3210', note: '开机/登录自动起；现在也已起了一份' };
+      }
+      if (action === 'uninstall') {
+        const removed = uninstallAutostart();
+        return { ok: true, removed: removed.length, files: removed };
+      }
+      return { ok: false, error: 'action 只能 install 或 uninstall' };
     }
     default:
       throw Object.assign(new Error('unknown tool: ' + name), { code: -32601 });

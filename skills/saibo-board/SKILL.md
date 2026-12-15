@@ -14,6 +14,10 @@ MCP server 起的时候看板页已经随会话起好（Devin 没有界面挂载
 `board_view` 回包里的 `boardUrl` 就是地址——**第一次调工具时把它给用户**，
 让他在浏览器开个标签页，就能边对话边看板。页面跟 DSH 里是同一份前端。
 
+用户要「重启后板也在」时，调 `saibo.board_autostart`（action=install）——
+它把看板常跑服务装进系统自启，路径自解析，任何机器一行成；卸就 uninstall。
+默认不装，用户提了才装。
+
 ## 每轮的节奏
 
 1. **开工**：`saibo.board_view` 看本道有什么活（sessionId 用当前会话的稳定标识，比如仓库名或会话 id，同一对话一直用同一个）
