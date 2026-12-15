@@ -54,13 +54,26 @@ devin mcp add saibo -- npx -y saibo-kanban saibo-mcp
 **人（CLI）**：`saibo-board list / show / update / search` —— 直接操作台账。
 
 **人（独立页面）**：Devin 侧没有宿主前端，看板页面用独立 server 看——
-它复用同一份 client.js，跟 DSH 里长得一样：
+它复用同一份 client.js，跟 DSH 里长得一样。Devin 插件形态下 MCP server
+已内嵌这份页面（会话起页就起，`board_view` 回包里带 `boardUrl`）；想
+**脱离会话常跑**就独立起一份——同一份台账的 URL 会自动复用，端口固定。
 
 ```bash
 npx -y saibo-kanban saibo-serve          # http://localhost:3210，页面要联网取 React CDN
 SAIBO_DATA_DIR=<台账目录> npx -y saibo-kanban saibo-serve   # 指到插件的 PLUGIN_DATA 目录
 SAIBO_SERVE_PORT=8080 npx -y saibo-kanban saibo-serve      # 换端口
 ```
+
+要开机自起就把一行 `.cmd` 丢进 `shell:startup`（Windows）：
+
+```cmd
+set SAIBO_DATA_DIR=<PLUGIN_DATA 路径>
+set SAIBO_SERVE_PORT=3210
+start "" /min node "<repo>\bin\serve.mjs"
+```
+
+页面更新走 SSE 推送（写操作落账即推），跨进程写也推（fs.watch），
+15s 轮询只是兜底。
 
 ## 数据
 
