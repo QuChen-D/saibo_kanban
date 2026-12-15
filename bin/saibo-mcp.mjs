@@ -190,7 +190,9 @@ async function callTool(name, args) {
   switch (name) {
     case 'board_view': {
       const out = boardView(store, { sessionId: String(args.sessionId || '') });
-      if (boardUrl) out.boardUrl = boardUrl;
+      if (boardUrl) out.boardUrl = args.sessionId
+        ? boardUrl + '?sessionId=' + encodeURIComponent(String(args.sessionId))
+        : boardUrl;
       return out;
     }
     case 'board_search':
