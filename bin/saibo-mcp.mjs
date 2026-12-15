@@ -72,6 +72,16 @@ if (process.env.SAIBO_NO_PAGE !== '1') {
     port: Number(process.env.SAIBO_SERVE_PORT || 3210)
   });
   boardUrl = started.url;
+  // 起新页才弹浏览器：占住端口的是这个会话，值得弹；复用别人的页不重复弹
+  if (boardUrl && !started.reused && process.env.SAIBO_NO_OPEN !== '1') {
+    try {
+      const { spawn } = await import('node:child_process');
+      const open = process.platform === 'win32'
+        ? spawn('cmd', ['/c', 'start', '', boardUrl], { detached: true, stdio: 'ignore' })
+        : spawn('open', [boardUrl], { detached: true, stdio: 'ignore' });
+      open.unref();
+    } catch { /* 弹不出就算了，URL 照样透传 */ }
+  }
 }
 
 /** Devin 会话的 seq 计数：每会话一条递增流水，seq 指针才有处指。 */
