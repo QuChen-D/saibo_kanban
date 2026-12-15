@@ -23,6 +23,7 @@ MCP server 起的时候看板页已经随会话起好（Devin 没有界面挂载
 
 1. **开工**：`saibo.board_view` 看本道有什么活（sessionId 用当前会话的稳定标识，比如仓库名或会话 id，同一对话一直用同一个）
 2. **干完一轮**：`saibo.tip_spec` 拿贴士格式（STATE | TITLE | CONTENT），把这轮落定的事自己蒸馏成几行，调 `saibo.record_turn` 带 `tips` 参数
+   - 同时带 `title`：这个对话的显示名。宿主给了会话名就用它；没给就自己起一个能认的、保持稳定；话题改名了就传新名——车间名自动跟
    - 态：NOTE 落定的事 / TASK 明确的下一步 / DONE 真交付完成 / SHELVED 整条线搁置 / BLOCKED 被外部挡住 / RULE 被否的路或原则（进鉴库）
    - 只记落定的，讨论过程、解释、客套不写；被否的方案也要记（鉴库的料）
 3. **想看板/收尾**：`saibo.consolidate`（平时不用手动——攒满自动收）

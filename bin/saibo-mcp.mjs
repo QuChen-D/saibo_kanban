@@ -110,13 +110,22 @@ function appendTranscript(sessionId, rows) {
 }
 
 /** Devin 会话没工作区就当场立一个——指纹拿第一句用户话。 */
-function ensureWorkspace(sessionId, firstUserText) {
+function ensureWorkspace(sessionId, firstUserText, title) {
   const found = workspaceForSession(dataDir, sessionId);
-  if (found) return found;
+  const cleanTitle = String(title || '').replace(/\s+/g, ' ').trim().slice(0, 60);
+  if (found) {
+    // 对话名跟着宿主走：调用方每轮递当前名，变了就改账——改名自动跟
+    if (cleanTitle && cleanTitle !== (found.what || found.title)) {
+      const renamed = { ...found, what: cleanTitle, title: cleanTitle, updatedAt: new Date().toISOString(), rev: (found.rev || 1) + 1 };
+      appendWorkspace(dataDir, renamed);
+      return renamed;
+    }
+    return found;
+  }
   const now = new Date().toISOString();
-  const title = String(firstUserText || '').replace(/\s+/g, ' ').trim().slice(0, 60);
+  const name = cleanTitle || String(firstUserText || '').replace(/\s+/g, ' ').trim().slice(0, 60);
   const row = {
-    v: 1, id: newWorkspaceId(), title, what: title, summary: '', content: '',
+    v: 1, id: newWorkspaceId(), title: name, what: name, summary: '', content: '',
     state: 'draft', sessions: [sessionId],
     fingerprint: fingerprintOfText(firstUserText || ''),
     fingerprintHint: '', rev: 1, createdAt: now, updatedAt: now, by: 'devin-mcp'
@@ -164,6 +173,7 @@ const TOOLS = [
     description: '记一回合。两条路：① 你自己把回合蒸馏成贴士，tips 传 STATE|TITLE|CONTENT 行（推荐，零 API，规范见 tip_spec）；② 只传 user+assistant 原文，交给 API 模型收（要有 key）。贴士落台账后归卷，攒够自动收纳。',
     inputSchema: { type: 'object', properties: {
       sessionId: { type: 'string', description: '会话/工作区标识，同一对话用同一个' },
+      title: { type: 'string', description: '这个对话的显示名（宿主的会话名；变了就跟着改车间名）' },
       user: { type: 'string', description: '这轮用户说的' },
       assistant: { type: 'string', description: '这轮助手输出的' },
       tips: { type: 'string', description: '你自己蒸馏的贴士：每行 STATE | TITLE | CONTENT' }
@@ -224,7 +234,7 @@ async function callTool(name, args) {
       const tipsText = String(args.tips || '').trim();
       if (!sid) return { ok: false, error: 'sessionId 不能空' };
       if (!user && !tipsText) return { ok: false, error: 'user 和 tips 至少给一个' };
-      const ws = ensureWorkspace(sid, user || tipsText.slice(0, 60));
+      const ws = ensureWorkspace(sid, user || tipsText.slice(0, 60), args.title);
       const seq = nextSeq(sid);
       appendTranscript(sid, [
         { seq, role: 'assistant', text: assistant, time: new Date().toISOString() },
