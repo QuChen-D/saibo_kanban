@@ -28,7 +28,7 @@ import {
 import { TIP_PROMPT, parseTips } from '../lib/tips.js';
 import { workspaceForSession, appendWorkspace, newWorkspaceId } from '../lib/workspaces.js';
 import { fingerprintOfText } from '../lib/fingerprint.js';
-import { startBoardServer, notifyBoard } from '../lib/board-http.mjs';
+import { startBoardServer, notifyBoard, setCurrentSession } from '../lib/board-http.mjs';
 import { installAutostart, uninstallAutostart } from '../lib/autostart.mjs';
 
 const LF = String.fromCharCode(10);
@@ -38,51 +38,17 @@ const apiKey = process.env.SAIBO_DEEPSEEK_KEY || process.env.DEEPSEEK_API_KEY ||
 const base = process.env.SAIBO_BASE_URL || 'https://api.deepseek.com';
 const model = process.env.SAIBO_MODEL || 'deepseek-chat';
 
-// node:sqlite 老版本没有——能开就开，开不了归属解析静默降级
-let DatabaseSync = null;
-try { ({ DatabaseSync } = await import('node:sqlite')); } catch { /* 宿主 node 太老 */ }
-
-/**
- * Devin 的会话库：宿主把每次工具调用按会话 slug 落进 sessions.db。
- * MCP 协议不递会话 id，但 tool_call_state 的行在调用发起时写——
- * 最近一条 mcp__saibo__ 行的 session_id 就是当前调用方的对话归属。
- */
-function devinSessionsDb() {
-  const base = process.env.APPDATA
-    || (process.platform === 'darwin'
-      ? path.join(os.homedir(), 'Library', 'Application Support')
-      : (process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config')));
-  return path.join(base, 'devin', 'cli', 'sessions.db');
-}
-
-function hostSession() {
-  if (!DatabaseSync) return null;
-  try {
-    const dbFile = devinSessionsDb();
-    if (!fs.existsSync(dbFile)) return null;
-    const db = new DatabaseSync(dbFile, { readOnly: true });
-    try {
-      const row = db.prepare(
-        "select session_id from tool_call_state where tool_call_json like '%mcp__saibo__%' order by rowid desc limit 1"
-      ).get();
-      if (!row || !row.session_id) return null;
-      let title = '';
-      try {
-        const s = db.prepare('select title from sessions where id = ?').get(row.session_id);
-        title = s && s.title ? String(s.title) : '';
-      } catch { /* 表结构变了就算了 */ }
-      return { id: row.session_id, title };
-    } finally { db.close(); }
-  } catch { return null; }
-}
+import { hostSession } from '../lib/host-session.mjs';
 
 /** 会话归属：调用方递了就用（跨会话/指定），没递就向宿主要当前对话；名 = title > 宿主对话名。 */
 function resolveSession(args) {
   const sid = String(args.sessionId || '').trim();
   const title = String(args.title || '').trim();
-  if (sid) return { id: sid, title };
-  const host = hostSession();
-  return { id: host ? host.id : '', title: title || (host && host.title) || '' };
+  const out = sid
+    ? { id: sid, title }
+    : (() => { const host = hostSession(); return { id: host ? host.id : '', title: title || (host && host.title) || '' }; })();
+  if (out.id) setCurrentSession(out.id);
+  return out;
 }
 
 const store = new Store({ dataDir, kinds: normalizeKinds(null) }).load();
@@ -318,7 +284,11 @@ async function callTool(name, args) {
         : fileURLToPath(new URL('./serve.mjs', import.meta.url));
       const ledgerDir = process.env.PLUGIN_DATA || dataDir;
       if (action === 'install') {
-        const r = installAutostart({ dataDir: ledgerDir, script, port: 3210 });
+        const r = installAutostart({
+          dataDir: ledgerDir, script, port: 3210,
+          // 插件缓存按 commit 分目录：自启入口运行时挑最新那份代码
+          resolveDir: process.env.PLUGIN_ROOT ? path.dirname(process.env.PLUGIN_ROOT) : ''
+        });
         return { ok: true, file: r.file, url: 'http://localhost:3210', note: '开机/登录自动起；现在也已起了一份' };
       }
       if (action === 'uninstall') {
