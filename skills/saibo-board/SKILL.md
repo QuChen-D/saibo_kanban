@@ -21,7 +21,7 @@ MCP server 起的时候看板页已经随会话起好（Devin 没有界面挂载
 
 ## 每轮的节奏
 
-1. **开工**：`saibo.board_view` 看本道有什么活（sessionId 用当前会话的稳定标识，比如仓库名或会话 id，同一对话一直用同一个）
+1. **开工**：`saibo.board_view` 看本道有什么活。sessionId 不传就行——宿主把当前对话的会话 id 自动递进来（Devin 会话库里的 slug），车间按它唯一归属；要跨会话看别的线才自己递
 2. **干完一轮**：`saibo.tip_spec` 拿贴士格式（STATE | TITLE | CONTENT），把这轮落定的事自己蒸馏成几行，调 `saibo.record_turn` 带 `tips` 参数
    - 同时带 `title`：这个对话的显示名。宿主给了会话名就用它；没给就自己起一个能认的、保持稳定；话题改名了就传新名——车间名自动跟
    - 态：NOTE 落定的事 / TASK 明确的下一步 / DONE 真交付完成 / SHELVED 整条线搁置 / BLOCKED 被外部挡住 / RULE 被否的路或原则（进鉴库）

@@ -14,6 +14,7 @@
  * 协议：stdio 上换行分隔的 JSON-RPC 2.0（MCP 标准传输），手搓无依赖。
  */
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 import { fileURLToPath } from 'node:url';
@@ -36,6 +37,53 @@ const dataDir = process.env.SAIBO_DATA_DIR || defaultDataDir();
 const apiKey = process.env.SAIBO_DEEPSEEK_KEY || process.env.DEEPSEEK_API_KEY || '';
 const base = process.env.SAIBO_BASE_URL || 'https://api.deepseek.com';
 const model = process.env.SAIBO_MODEL || 'deepseek-chat';
+
+// node:sqlite 老版本没有——能开就开，开不了归属解析静默降级
+let DatabaseSync = null;
+try { ({ DatabaseSync } = await import('node:sqlite')); } catch { /* 宿主 node 太老 */ }
+
+/**
+ * Devin 的会话库：宿主把每次工具调用按会话 slug 落进 sessions.db。
+ * MCP 协议不递会话 id，但 tool_call_state 的行在调用发起时写——
+ * 最近一条 mcp__saibo__ 行的 session_id 就是当前调用方的对话归属。
+ */
+function devinSessionsDb() {
+  const base = process.env.APPDATA
+    || (process.platform === 'darwin'
+      ? path.join(os.homedir(), 'Library', 'Application Support')
+      : (process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config')));
+  return path.join(base, 'devin', 'cli', 'sessions.db');
+}
+
+function hostSession() {
+  if (!DatabaseSync) return null;
+  try {
+    const dbFile = devinSessionsDb();
+    if (!fs.existsSync(dbFile)) return null;
+    const db = new DatabaseSync(dbFile, { readOnly: true });
+    try {
+      const row = db.prepare(
+        "select session_id from tool_call_state where tool_call_json like '%mcp__saibo__%' order by rowid desc limit 1"
+      ).get();
+      if (!row || !row.session_id) return null;
+      let title = '';
+      try {
+        const s = db.prepare('select title from sessions where id = ?').get(row.session_id);
+        title = s && s.title ? String(s.title) : '';
+      } catch { /* 表结构变了就算了 */ }
+      return { id: row.session_id, title };
+    } finally { db.close(); }
+  } catch { return null; }
+}
+
+/** 会话归属：调用方递了就用（跨会话/指定），没递就向宿主要当前对话；名 = title > 宿主对话名。 */
+function resolveSession(args) {
+  const sid = String(args.sessionId || '').trim();
+  const title = String(args.title || '').trim();
+  if (sid) return { id: sid, title };
+  const host = hostSession();
+  return { id: host ? host.id : '', title: title || (host && host.title) || '' };
+}
 
 const store = new Store({ dataDir, kinds: normalizeKinds(null) }).load();
 const readTools = Object.fromEntries(
@@ -123,7 +171,8 @@ function ensureWorkspace(sessionId, firstUserText, title) {
     return found;
   }
   const now = new Date().toISOString();
-  const name = cleanTitle || String(firstUserText || '').replace(/\s+/g, ' ').trim().slice(0, 60);
+  // 名 = 对话名，兜底 sessionId（唯一归属本身就是名）；首条消息只进指纹不当名
+  const name = cleanTitle || sessionId;
   const row = {
     v: 1, id: newWorkspaceId(), title: name, what: name, summary: '', content: '',
     state: 'draft', sessions: [sessionId],
@@ -139,7 +188,7 @@ const TOOLS = [
     name: 'board_view',
     description: '车间看板：本道活卡+泳道+排队区+完结计数',
     inputSchema: { type: 'object', properties: {
-      sessionId: { type: 'string', description: '会话 id（定位本车间；空则只看全局）' }
+      sessionId: { type: 'string', description: '会话 id（定位本车间；空自动取宿主当前会话，再空看全局）' }
     } }
   },
   {
@@ -172,19 +221,19 @@ const TOOLS = [
     name: 'record_turn',
     description: '记一回合。两条路：① 你自己把回合蒸馏成贴士，tips 传 STATE|TITLE|CONTENT 行（推荐，零 API，规范见 tip_spec）；② 只传 user+assistant 原文，交给 API 模型收（要有 key）。贴士落台账后归卷，攒够自动收纳。',
     inputSchema: { type: 'object', properties: {
-      sessionId: { type: 'string', description: '会话/工作区标识，同一对话用同一个' },
-      title: { type: 'string', description: '这个对话的显示名（宿主的会话名；变了就跟着改车间名）' },
+      sessionId: { type: 'string', description: '会话/工作区标识，同一对话用同一个；空则自动取宿主当前会话' },
+      title: { type: 'string', description: '这个对话的显示名（空则用宿主会话名；变了就跟着改车间名）' },
       user: { type: 'string', description: '这轮用户说的' },
       assistant: { type: 'string', description: '这轮助手输出的' },
       tips: { type: 'string', description: '你自己蒸馏的贴士：每行 STATE | TITLE | CONTENT' }
-    }, required: ['sessionId'] }
+    } }
   },
   {
     name: 'consolidate',
     description: '手动收纳：并目→折叠→发卡/拉动→殷鉴，全脚本立即跑完',
     inputSchema: { type: 'object', properties: {
-      sessionId: { type: 'string' }
-    }, required: ['sessionId'] }
+      sessionId: { type: 'string', description: '空则自动取宿主当前会话' }
+    } }
   },
   {
     name: 'board_autostart',
@@ -199,9 +248,10 @@ async function callTool(name, args) {
   args = args || {};
   switch (name) {
     case 'board_view': {
-      const out = boardView(store, { sessionId: String(args.sessionId || '') });
-      if (boardUrl) out.boardUrl = args.sessionId
-        ? boardUrl + '?sessionId=' + encodeURIComponent(String(args.sessionId))
+      const s = resolveSession(args);
+      const out = boardView(store, { sessionId: s.id });
+      if (boardUrl) out.boardUrl = s.id
+        ? boardUrl + '?sessionId=' + encodeURIComponent(s.id)
         : boardUrl;
       return out;
     }
@@ -228,13 +278,14 @@ async function callTool(name, args) {
     case 'tip_spec':
       return { prompt: TIP_PROMPT, format: 'STATE | TITLE | CONTENT（一行一条）', states: ['NOTE', 'TASK', 'DONE', 'SHELVED', 'BLOCKED', 'RULE'] };
     case 'record_turn': {
-      const sid = String(args.sessionId || '').trim();
+      const s = resolveSession(args);
+      const sid = s.id;
       const user = String(args.user || '').trim();
       const assistant = String(args.assistant || '').trim();
       const tipsText = String(args.tips || '').trim();
-      if (!sid) return { ok: false, error: 'sessionId 不能空' };
+      if (!sid) return { ok: false, error: 'sessionId 不能空（也没从宿主解析到当前会话）' };
       if (!user && !tipsText) return { ok: false, error: 'user 和 tips 至少给一个' };
-      const ws = ensureWorkspace(sid, user || tipsText.slice(0, 60), args.title);
+      const ws = ensureWorkspace(sid, user || tipsText.slice(0, 60), s.title);
       const seq = nextSeq(sid);
       appendTranscript(sid, [
         { seq, role: 'assistant', text: assistant, time: new Date().toISOString() },
@@ -254,8 +305,8 @@ async function callTool(name, args) {
       return { ok: true, workspace: ws.id, seq, tips: texts ? texts.length : 0, texts: texts || [], packed: Boolean(packed) };
     }
     case 'consolidate': {
-      const sid = String(args.sessionId || '').trim();
-      if (!sid) return { ok: false, error: 'sessionId 不能空' };
+      const sid = resolveSession(args).id;
+      if (!sid) return { ok: false, error: 'sessionId 不能空（也没从宿主解析到当前会话）' };
       const out = await consolidateWorkspace(fakeCtx, store, { sessionId: sid }, {});
       notifyBoard();
       return { ok: true, ...out };
