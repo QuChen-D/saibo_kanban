@@ -1,0 +1,20 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "",
+        "hooks": [
+          { "type": "command", "command": "node \"${PLUGIN_ROOT}/bin/ensure-board.mjs\"" }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "matcher": "",
+        "hooks": [
+          { "type": "command", "command": "node \"${PLUGIN_ROOT}/bin/ensure-board.mjs\"" }
+        ]
+      }
+    ]
+  }
+}
