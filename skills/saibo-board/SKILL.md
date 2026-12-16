@@ -11,9 +11,10 @@ description: 用赛博看板记账：开工看板、每轮自蒸馏记贴士、�
 ## 看板页面
 
 MCP server 起的时候看板页已经随会话起好（Devin 没有界面挂载点，页面服务跟着 MCP 走）：
-`board_view` 回包里的 `boardUrl` 就是地址。**会话第一轮就调 board_view 拿地址，立刻用宿主
-预览面板（如 browser_preview）开进 IDE 内部**——用户不用点任何东西，板自己出现在 Devin 里；
-不要外部浏览器，实在没有预览能力才给用户网址。页面跟 DSH 里是同一份前端。
+`board_view` 回包里的 `boardUrl` 就是地址。**会话第一轮就调 board_view 拿地址，立刻用宿主的
+Browser 标签页（browser_tab）开进 IDE 内部**——用户不用点任何东西，板自己出现在 Devin 里；
+注意 browser_preview 是捕获型预览用户可能看不见，browser_tab 才是可见标签页；
+实在不行才把网址给用户。页面跟 DSH 里是同一份前端。
 
 用户要「重启后板也在」时，调 `saibo.board_autostart`（action=install）——
 它把看板常跑服务装进系统自启，路径自解析，任何机器一行成；卸就 uninstall。
