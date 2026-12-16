@@ -29,7 +29,8 @@ import { TIP_PROMPT, parseTips } from '../lib/tips.js';
 import { workspaceForSession, appendWorkspace, newWorkspaceId } from '../lib/workspaces.js';
 import { fingerprintOfText } from '../lib/fingerprint.js';
 import { startBoardServer, notifyBoard, setCurrentSession } from '../lib/board-http.mjs';
-import { devinBoardOpen } from '../lib/devin-open.mjs';
+import { hostSession, sessionExists } from '../lib/host-session.mjs';
+import { readWorkspaces } from '../lib/workspaces.js';
 
 const LF = String.fromCharCode(10);
 const pkg = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
@@ -38,45 +39,24 @@ const apiKey = process.env.SAIBO_DEEPSEEK_KEY || process.env.DEEPSEEK_API_KEY ||
 const base = process.env.SAIBO_BASE_URL || 'https://api.deepseek.com';
 const model = process.env.SAIBO_MODEL || 'deepseek-chat';
 
-import { hostSession } from '../lib/host-session.mjs';
+/** 会话归属：调用方递了就用（跨会话/指定，但要真会话）；没递就向宿主要当前对话；名 = title > 宿主对话名。 */
 
-/**
- * 值守：本会话的看板页观看数掉到 0，就把它重新开进 Devin 内部浏览器
- * （SSE 按 sessionId 计数；开页走扩展宿主 inspector，不经过 agent）。
- * 60s 幂等闸防多 MCP 抢开；SAIBO_NO_WATCH=1 整链关掉。
- */
-let watchSid = '';
-let watchArmed = false;
-function armWatcher(sessionId) {
-  watchSid = sessionId;
-  if (watchArmed || process.env.SAIBO_NO_WATCH === '1' || !boardUrl) return;
-  watchArmed = true;
-  const marker = proj => path.join(dataDir, `.last-board-open-${Buffer.from(proj).toString('hex').slice(0, 16)}`);
-  const tick = async () => {
-    if (!watchSid || !boardUrl) return;
-    try {
-      const host = hostSession();
-      const proj = (host && host.cwd) || watchSid;   // 项目键：工作目录，没有退回 sessionId
-      const ping = await fetch(boardUrl + '/saibo-kanban/ping').then(r => r.json());
-      if (((ping.viewers || {})[proj]) > 0) return;   // 这个项目有板开着
-      try { if (Date.now() - fs.statSync(marker(proj)).mtimeMs < 60_000) return; } catch { /* 没开过 */ }
-      const opened = await devinBoardOpen(
-        boardUrl + '/?sessionId=' + encodeURIComponent(watchSid), proj === watchSid ? '' : proj);
-      if (opened) { try { fs.writeFileSync(marker(proj), String(Date.now())); } catch { /* 最好努力 */ } }
-    } catch { /* 板服务没起/调试口没有都静默 */ }
-  };
-  setTimeout(tick, 4000).unref();
-  setInterval(tick, 30_000).unref();
+/** 会话硬杠：不是真会话不许开车间——sessions.db 里有、或已挂在既有车间的才算数。 */
+function sessionLegit(sid) {
+  if (sessionExists(sid)) return true;
+  try {
+    return readWorkspaces(dataDir).some(ws => Array.isArray(ws.sessions) && ws.sessions.includes(sid));
+  } catch { return false; }
 }
 
-/** 会话归属：调用方递了就用（跨会话/指定），没递就向宿主要当前对话；名 = title > 宿主对话名。 */
+/** 会话归属：调用方递了就用（跨会话/指定，但要真会话）；没递就向宿主要当前对话；名 = title > 宿主对话名。 */
 function resolveSession(args) {
   const sid = String(args.sessionId || '').trim();
   const title = String(args.title || '').trim();
   const out = sid
-    ? { id: sid, title }
+    ? { id: sessionLegit(sid) ? sid : '', title: sessionLegit(sid) ? title : '', badId: sessionLegit(sid) ? '' : sid }
     : (() => { const host = hostSession(); return { id: host ? host.id : '', title: title || (host && host.title) || '' }; })();
-  if (out.id) { setCurrentSession(out.id); armWatcher(out.id); }
+  if (out.id) setCurrentSession(out.id);
   return out;
 }
 
@@ -240,6 +220,7 @@ async function callTool(name, args) {
   switch (name) {
     case 'board_view': {
       const s = resolveSession(args);
+      if (s.badId) return { ok: false, error: `sessionId「${s.badId}」查无此会话（不在宿主会话库、也没挂在既有车间）——不建车间` };
       const out = boardView(store, { sessionId: s.id });
       if (boardUrl) out.boardUrl = s.id
         ? boardUrl + '?sessionId=' + encodeURIComponent(s.id)
@@ -271,6 +252,7 @@ async function callTool(name, args) {
     case 'record_turn': {
       const s = resolveSession(args);
       const sid = s.id;
+      if (s.badId) return { ok: false, error: `sessionId「${s.badId}」查无此会话（不在宿主会话库、也没挂在既有车间）——不建车间` };
       const user = String(args.user || '').trim();
       const assistant = String(args.assistant || '').trim();
       const tipsText = String(args.tips || '').trim();
@@ -298,7 +280,9 @@ async function callTool(name, args) {
       return { ok: true, workspace: ws.id, seq, tips: texts ? texts.length : 0, texts: texts || [], packed: Boolean(packed) };
     }
     case 'consolidate': {
-      const sid = resolveSession(args).id;
+      const s = resolveSession(args);
+      if (s.badId) return { ok: false, error: `sessionId「${s.badId}」查无此会话（不在宿主会话库、也没挂在既有车间）——不建车间` };
+      const sid = s.id;
       if (!sid) return { ok: false, error: 'sessionId 不能空（也没从宿主解析到当前会话）' };
       const out = await consolidateWorkspace(fakeCtx, store, { sessionId: sid }, {});
       notifyBoard();
