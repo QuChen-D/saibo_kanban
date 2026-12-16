@@ -115,25 +115,36 @@ function appendTranscript(sessionId, rows) {
   );
 }
 
-/** Devin 会话没工作区就当场立一个——指纹拿第一句用户话。 */
-function ensureWorkspace(sessionId, firstUserText, title) {
-  const found = workspaceForSession(dataDir, sessionId);
+/**
+ * 车间的唯一归属按 session 定——但同一个对话可能有多个 id
+ * （agent 手递的、宿主 slug 解析的），全挂到同一条账上才不会裂。
+ */
+function ensureWorkspace(sessionIds, firstUserText, title) {
+  const ids = [...new Set(sessionIds.filter(Boolean))];
   const cleanTitle = String(title || '').replace(/\s+/g, ' ').trim().slice(0, 60);
+  let found = null;
+  for (const id of ids) { found = workspaceForSession(dataDir, id); if (found) break; }
+  const now = new Date().toISOString();
   if (found) {
-    // 对话名跟着宿主走：调用方每轮递当前名，变了就改账——改名自动跟
-    if (cleanTitle && cleanTitle !== (found.what || found.title)) {
-      const renamed = { ...found, what: cleanTitle, title: cleanTitle, updatedAt: new Date().toISOString(), rev: (found.rev || 1) + 1 };
-      appendWorkspace(dataDir, renamed);
-      return renamed;
+    const missing = ids.filter(id => !(found.sessions || []).includes(id));
+    const renamed = cleanTitle && cleanTitle !== (found.what || found.title);
+    // 改名或补挂会话——同一对话的新 id 自动并进已有车间
+    if (missing.length || renamed) {
+      const next = {
+        ...found,
+        sessions: [...(found.sessions || []), ...missing],
+        ...(renamed ? { what: cleanTitle, title: cleanTitle } : {}),
+        updatedAt: now, rev: (found.rev || 1) + 1
+      };
+      appendWorkspace(dataDir, next);
+      return next;
     }
     return found;
   }
-  const now = new Date().toISOString();
-  // 名 = 对话名，兜底 sessionId（唯一归属本身就是名）；首条消息只进指纹不当名
-  const name = cleanTitle || sessionId;
+  const name = cleanTitle || ids[0];
   const row = {
     v: 1, id: newWorkspaceId(), title: name, what: name, summary: '', content: '',
-    state: 'draft', sessions: [sessionId],
+    state: 'draft', sessions: ids,
     fingerprint: fingerprintOfText(firstUserText || ''),
     fingerprintHint: '', rev: 1, createdAt: now, updatedAt: now, by: 'devin-mcp'
   };
@@ -243,7 +254,9 @@ async function callTool(name, args) {
       const tipsText = String(args.tips || '').trim();
       if (!sid) return { ok: false, error: 'sessionId 不能空（也没从宿主解析到当前会话）' };
       if (!user && !tipsText) return { ok: false, error: 'user 和 tips 至少给一个' };
-      const ws = ensureWorkspace(sid, user || tipsText.slice(0, 60), s.title);
+      // 同一对话可能有两个 id（递的 + 宿主 slug）——都挂进车间，身份永不合裂
+      const host = hostSession();
+      const ws = ensureWorkspace([sid, host && host.id], user || tipsText.slice(0, 60), s.title);
       const seq = nextSeq(sid);
       appendTranscript(sid, [
         { seq, role: 'assistant', text: assistant, time: new Date().toISOString() },
