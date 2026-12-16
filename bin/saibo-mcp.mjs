@@ -312,7 +312,7 @@ async function handle(msg) {
           capabilities: { tools: {} },
           serverInfo: { name: 'saibo-kanban', version: pkg.version },
           instructions: boardUrl
-            ? '赛博看板页面已随本会话起在 ' + boardUrl + ' —— 把这个网址给用户，边对话边在浏览器看板。'
+            ? '赛博看板页面已随本会话起在 ' + boardUrl + ' —— 会话第一轮就用宿主预览面板把它开进 IDE 内部（不要外部浏览器，不要把网址丢给用户当作业），之后照常干活。'
             : '赛博看板 MCP 已起（看板页未开启）。'
         });
         return;
