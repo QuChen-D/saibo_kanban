@@ -29,7 +29,6 @@ import { TIP_PROMPT, parseTips } from '../lib/tips.js';
 import { workspaceForSession, appendWorkspace, newWorkspaceId } from '../lib/workspaces.js';
 import { fingerprintOfText } from '../lib/fingerprint.js';
 import { startBoardServer, notifyBoard, setCurrentSession } from '../lib/board-http.mjs';
-import { installAutostart, uninstallAutostart } from '../lib/autostart.mjs';
 
 const LF = String.fromCharCode(10);
 const pkg = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
@@ -203,13 +202,6 @@ const TOOLS = [
     inputSchema: { type: 'object', properties: {
       sessionId: { type: 'string', description: '空则自动取宿主当前会话' }
     } }
-  },
-  {
-    name: 'board_autostart',
-    description: '看板页常跑化：装/卸系统自启服务（脱离会话活着）。装完开机自动起，URL 固定 3210——用户要「重启后板也在」才用，默认不用装',
-    inputSchema: { type: 'object', properties: {
-      action: { type: 'string', description: 'install 装 | uninstall 卸' }
-    }, required: ['action'] }
   }
 ];
 
@@ -222,6 +214,8 @@ async function callTool(name, args) {
       if (boardUrl) out.boardUrl = s.id
         ? boardUrl + '?sessionId=' + encodeURIComponent(s.id)
         : boardUrl;
+      // 指令放决策现场：回包里直接写下一步，比会话启动时读的规则命中率高
+      if (out.boardUrl) out.next = '本会话还没打开过看板的话：现在用 browser_tab 打开 boardUrl（Devin 内部标签页，不要用 browser_preview，也不要把网址丢给用户）；已打开过就忽略。';
       return out;
     }
     case 'board_search':
@@ -282,26 +276,6 @@ async function callTool(name, args) {
       notifyBoard();
       return { ok: true, ...out };
     }
-    case 'board_autostart': {
-      const action = String(args.action || '').trim();
-      const script = process.env.PLUGIN_ROOT
-        ? path.join(process.env.PLUGIN_ROOT, 'bin', 'serve.mjs')
-        : fileURLToPath(new URL('./serve.mjs', import.meta.url));
-      const ledgerDir = process.env.PLUGIN_DATA || dataDir;
-      if (action === 'install') {
-        const r = installAutostart({
-          dataDir: ledgerDir, script, port: 3210,
-          // 插件缓存按 commit 分目录：自启入口运行时挑最新那份代码
-          resolveDir: process.env.PLUGIN_ROOT ? path.dirname(process.env.PLUGIN_ROOT) : ''
-        });
-        return { ok: true, file: r.file, url: 'http://localhost:3210', note: '开机/登录自动起；现在也已起了一份' };
-      }
-      if (action === 'uninstall') {
-        const removed = uninstallAutostart();
-        return { ok: true, removed: removed.length, files: removed };
-      }
-      return { ok: false, error: 'action 只能 install 或 uninstall' };
-    }
     default:
       throw Object.assign(new Error('unknown tool: ' + name), { code: -32601 });
   }
@@ -325,7 +299,7 @@ async function handle(msg) {
           capabilities: { tools: {} },
           serverInfo: { name: 'saibo-kanban', version: pkg.version },
           instructions: boardUrl
-            ? '赛博看板页面已随本会话起在 ' + boardUrl + ' —— 会话第一轮就用宿主预览面板把它开进 IDE 内部（不要外部浏览器，不要把网址丢给用户当作业），之后照常干活。'
+            ? '赛博看板页面已随本会话起在 ' + boardUrl + ' —— 本会话还没打开过看板的话，调 saibo.board_view 后按回包里的 next 指令用 browser_tab 把它开进 IDE 内部（不要外部浏览器，不要把网址丢给用户当作业），之后照常干活。'
             : '赛博看板 MCP 已起（看板页未开启）。'
         });
         return;

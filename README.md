@@ -20,10 +20,9 @@ devin plugins install QuChen-D/saibo_kanban
 
 **用：**
 
-- 会话开始，看板网页就自动起好了（Devin 没有界面挂载点，浏览器标签页就是它的面板）。Devin 第一次调工具时会把网址（通常是 `http://localhost:3210`）报给你，浏览器开个标签页留着就行
+- 会话开始，看板网页就自动起好了（Devin 没有界面挂载点，浏览器标签页就是它的面板）。Devin 第一次调工具时会把看板开进 IDE 内部的 Browser 标签页
 - 之后正常聊活就行。Devin 每轮自己记账，攒够自动整理发卡；页面自己跟着更新，不用刷新
 - 卡片做完由**你**点完成——AI 最多送到"待评审"，判完成是人的口子
-- 想让看板开机就在（脱离会话活着）：跟 Devin 说一句"让看板常跑"，它会调 `board_autostart` 装进系统自启，网址固定 `http://localhost:3210`
 
 只想接 MCP 不装插件（别的 MCP 宿主也能这么接）：
 
@@ -79,7 +78,6 @@ npx saibo-kanban saibo-serve --install   # 装系统自启（win/mac/linux 都�
 | `card_show` | 看一张卡：字段、修订史、这条线的记录流水 |
 | `board_search` / `board_brief` | 搜条目 / 读摘要 |
 | `tip_spec` | 记录格式规范（自整理前看一眼） |
-| `board_autostart` | 装/卸看板开机自启 |
 
 ## 数据与账本
 

@@ -11,26 +11,8 @@
 import { Store, defaultDataDir } from '../store.js';
 import { normalizeKinds } from '../core.js';
 import { startBoardServer } from '../lib/board-http.mjs';
-import { installAutostart, uninstallAutostart } from '../lib/autostart.mjs';
-import { fileURLToPath } from 'node:url';
 
 const dataDir = process.env.SAIBO_DATA_DIR || defaultDataDir();
-
-// --install / --uninstall：把「常跑服务」装进系统自启，任何用户一行就行
-if (process.argv.includes('--install') || process.argv.includes('--uninstall')) {
-  if (process.argv.includes('--uninstall')) {
-    const removed = uninstallAutostart();
-    console.log(removed.length ? `已卸：${removed.join('、')}` : '没找到自启入口');
-  } else {
-    const r = installAutostart({
-      dataDir,
-      script: fileURLToPath(import.meta.url),
-      port: Number(process.env.SAIBO_SERVE_PORT || 3210)
-    });
-    console.log(`常跑服务已装：${r.file}\n看板地址：http://localhost:${process.env.SAIBO_SERVE_PORT || 3210}（开机自起，现在也已起了一份）`);
-  }
-  process.exit(0);
-}
 const port = Number(process.env.SAIBO_SERVE_PORT || process.argv.find((_, i, a) => a[i - 1] === '--port') || 3210);
 const apiKey = process.env.SAIBO_DEEPSEEK_KEY || process.env.DEEPSEEK_API_KEY || '';
 
