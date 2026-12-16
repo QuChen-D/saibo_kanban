@@ -29,6 +29,7 @@ import { TIP_PROMPT, parseTips } from '../lib/tips.js';
 import { workspaceForSession, appendWorkspace, newWorkspaceId } from '../lib/workspaces.js';
 import { fingerprintOfText } from '../lib/fingerprint.js';
 import { startBoardServer, notifyBoard, setCurrentSession } from '../lib/board-http.mjs';
+import { devinBoardOpen } from '../lib/devin-open.mjs';
 
 const LF = String.fromCharCode(10);
 const pkg = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
@@ -39,6 +40,35 @@ const model = process.env.SAIBO_MODEL || 'deepseek-chat';
 
 import { hostSession } from '../lib/host-session.mjs';
 
+/**
+ * 值守：本会话的看板页观看数掉到 0，就把它重新开进 Devin 内部浏览器
+ * （SSE 按 sessionId 计数；开页走扩展宿主 inspector，不经过 agent）。
+ * 60s 幂等闸防多 MCP 抢开；SAIBO_NO_WATCH=1 整链关掉。
+ */
+let watchSid = '';
+let watchArmed = false;
+function armWatcher(sessionId) {
+  watchSid = sessionId;
+  if (watchArmed || process.env.SAIBO_NO_WATCH === '1' || !boardUrl) return;
+  watchArmed = true;
+  const marker = proj => path.join(dataDir, `.last-board-open-${Buffer.from(proj).toString('hex').slice(0, 16)}`);
+  const tick = async () => {
+    if (!watchSid || !boardUrl) return;
+    try {
+      const host = hostSession();
+      const proj = (host && host.cwd) || watchSid;   // 项目键：工作目录，没有退回 sessionId
+      const ping = await fetch(boardUrl + '/saibo-kanban/ping').then(r => r.json());
+      if (((ping.viewers || {})[proj]) > 0) return;   // 这个项目有板开着
+      try { if (Date.now() - fs.statSync(marker(proj)).mtimeMs < 60_000) return; } catch { /* 没开过 */ }
+      const opened = await devinBoardOpen(
+        boardUrl + '/?sessionId=' + encodeURIComponent(watchSid), proj === watchSid ? '' : proj);
+      if (opened) { try { fs.writeFileSync(marker(proj), String(Date.now())); } catch { /* 最好努力 */ } }
+    } catch { /* 板服务没起/调试口没有都静默 */ }
+  };
+  setTimeout(tick, 4000).unref();
+  setInterval(tick, 30_000).unref();
+}
+
 /** 会话归属：调用方递了就用（跨会话/指定），没递就向宿主要当前对话；名 = title > 宿主对话名。 */
 function resolveSession(args) {
   const sid = String(args.sessionId || '').trim();
@@ -46,7 +76,7 @@ function resolveSession(args) {
   const out = sid
     ? { id: sid, title }
     : (() => { const host = hostSession(); return { id: host ? host.id : '', title: title || (host && host.title) || '' }; })();
-  if (out.id) setCurrentSession(out.id);
+  if (out.id) { setCurrentSession(out.id); armWatcher(out.id); }
   return out;
 }
 
@@ -214,8 +244,6 @@ async function callTool(name, args) {
       if (boardUrl) out.boardUrl = s.id
         ? boardUrl + '?sessionId=' + encodeURIComponent(s.id)
         : boardUrl;
-      // 指令放决策现场：回包里直接写下一步，比会话启动时读的规则命中率高
-      if (out.boardUrl) out.next = '本会话还没打开过看板的话：现在用 browser_tab 打开 boardUrl（Devin 内部标签页，不要用 browser_preview，也不要把网址丢给用户）；已打开过就忽略。';
       return out;
     }
     case 'board_search':
@@ -299,7 +327,7 @@ async function handle(msg) {
           capabilities: { tools: {} },
           serverInfo: { name: 'saibo-kanban', version: pkg.version },
           instructions: boardUrl
-            ? '赛博看板页面已随本会话起在 ' + boardUrl + ' —— 本会话还没打开过看板的话，调 saibo.board_view 后按回包里的 next 指令用 browser_tab 把它开进 IDE 内部（不要外部浏览器，不要把网址丢给用户当作业），之后照常干活。'
+            ? '赛博看板页面已随本会话起在 ' + boardUrl + ' —— 项目窗口没板时值守会自动开进 IDE 内部浏览器，你只管用工具干活，不要把网址丢给用户当作业。'
             : '赛博看板 MCP 已起（看板页未开启）。'
         });
         return;

@@ -10,11 +10,11 @@ description: 用赛博看板记账：开工看板、每轮自蒸馏记贴士、�
 
 ## 看板页面
 
-MCP server 起的时候看板页已经随会话起好（Devin 没有界面挂载点，页面服务跟着 MCP 走）：
-`board_view` 回包里的 `boardUrl` 就是地址。**本会话还没打开过看板的话，调 board_view
-后照回包里的 `next` 指令，用宿主的 Browser 标签页（browser_tab）把板开进 IDE 内部**——
-browser_preview 是捕获型预览用户可能看不见；不开外部浏览器、不把网址丢给用户当作业。
-已打开过就跳过。页面跟 DSH 里是同一份前端。
+MCP server 起的时候看板页已经随会话起好（Devin 没有界面挂载点，页面服务跟着 MCP 走）。
+**开页不用 agent 管**：MCP 里挂着值守——项目窗口里没有看板页在看（SSE 按项目数观看者）
+就从 Devin 扩展宿主的调试口把它开进 IDE 内置浏览器，板落本项目那个窗口，一个项目一块板。
+agent 只要正常调工具（`board_view`/`record_turn`）武装值守就行；`SAIBO_NO_WATCH=1` 整链关掉。
+页面跟 DSH 里是同一份前端。
 
 ## 每轮的节奏
 
