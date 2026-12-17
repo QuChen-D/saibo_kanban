@@ -23,14 +23,15 @@ import { normalizeKinds } from '../core.js';
 import { createTools } from '../tools.js';
 import {
   boardView, consolidateWorkspace, autoConsolidate, harvestTurn, settleTips,
-  foldMatter, ledgerOfMatter, callModel
+  foldMatter, ledgerOfMatter, callModel, markCovered, turnCovered
 } from '../index.js';
 import { TIP_PROMPT, parseTips } from '../lib/tips.js';
-import { workspaceForSession, appendWorkspace, newWorkspaceId, scopeOfSession } from '../lib/workspaces.js';
+import { workspaceForSession, appendWorkspace, newWorkspaceId, scopeOfSession, ensureWorkspace } from '../lib/workspaces.js';
 import { fingerprintOfText } from '../lib/fingerprint.js';
 import { startBoardServer, notifyBoard, setCurrentSession } from '../lib/board-http.mjs';
 import { ensureServer } from '../lib/ensure-server.mjs';
 import { hostSession, sessionExists } from '../lib/host-session.mjs';
+import { latestUserNode } from '../lib/devin-turn.mjs';
 import { readWorkspaces } from '../lib/workspaces.js';
 
 const LF = String.fromCharCode(10);
@@ -125,43 +126,6 @@ function appendTranscript(sessionId, rows) {
     rows.map(r => JSON.stringify(r)).join(LF) + LF,
     'utf8'
   );
-}
-
-/**
- * 车间的唯一归属按 session 定——但同一个对话可能有多个 id
- * （agent 手递的、宿主 slug 解析的），全挂到同一条账上才不会裂。
- */
-function ensureWorkspace(sessionIds, firstUserText, title) {
-  const ids = [...new Set(sessionIds.filter(Boolean))];
-  const cleanTitle = String(title || '').replace(/\s+/g, ' ').trim().slice(0, 60);
-  let found = null;
-  for (const id of ids) { found = workspaceForSession(dataDir, id); if (found) break; }
-  const now = new Date().toISOString();
-  if (found) {
-    const missing = ids.filter(id => !(found.sessions || []).includes(id));
-    const renamed = cleanTitle && cleanTitle !== (found.what || found.title);
-    // 改名或补挂会话——同一对话的新 id 自动并进已有车间
-    if (missing.length || renamed) {
-      const next = {
-        ...found,
-        sessions: [...(found.sessions || []), ...missing],
-        ...(renamed ? { what: cleanTitle, title: cleanTitle } : {}),
-        updatedAt: now, rev: (found.rev || 1) + 1
-      };
-      appendWorkspace(dataDir, next);
-      return next;
-    }
-    return found;
-  }
-  const name = cleanTitle || ids[0];
-  const row = {
-    v: 1, id: newWorkspaceId(), title: name, what: name, summary: '', content: '',
-    state: 'draft', scope: scopeOfSession(ids[0]), sessions: ids,
-    fingerprint: fingerprintOfText(firstUserText || ''),
-    fingerprintHint: '', rev: 1, createdAt: now, updatedAt: now, by: 'devin-mcp'
-  };
-  appendWorkspace(dataDir, row);
-  return row;
 }
 
 const TOOLS = [
@@ -276,8 +240,13 @@ async function callTool(name, args) {
       if (!user && !tipsText) return { ok: false, error: 'user 和 tips 至少给一个' };
       // 同一对话可能有两个 id（递的 + 宿主 slug）——都挂进车间，身份永不合裂
       const host = hostSession();
-      const ws = ensureWorkspace([sid, host && host.id], user || tipsText.slice(0, 60), s.title);
-      const seq = nextSeq(sid);
+      const ws = ensureWorkspace(dataDir, [sid, host && host.id], user || tipsText.slice(0, 60), s.title);
+      // seq 空间 = 用户消息 node_id（跟钩子自动收账同一套）；库认不到退计数器
+      const seq = (latestUserNode(sid) || {}).nodeId || nextSeq(sid);
+      // 防重：这轮钩子已经自动收过就不重复落账
+      if (turnCovered(store, sid, seq)) {
+        return { ok: true, workspace: ws.id, seq, already: true, tips: 0, texts: [] };
+      }
       appendTranscript(sid, [
         { seq, role: 'assistant', text: assistant, time: new Date().toISOString() },
         { seq, role: 'user', text: user, time: new Date().toISOString() }
@@ -290,6 +259,7 @@ async function callTool(name, args) {
       } else {
         texts = await harvestTurn(store, { workspaceId: ws.id, sessionId: sid, pair }, call);
       }
+      markCovered(dataDir, sid, seq, seq);
       // 攒够一包自动收——跟 DSH 那条 autoConsolidate 一个引擎（早退返回 null 不是 promise）
       const packed = await Promise.resolve(autoConsolidate(fakeCtx, store, {}, sid)).catch(() => null);
       notifyBoard();

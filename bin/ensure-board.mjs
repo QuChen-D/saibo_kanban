@@ -16,7 +16,12 @@ import { fileURLToPath } from 'node:url';
 import { sessionProject, activeSession } from '../lib/host-session.mjs';
 import { devinBoardOpen } from '../lib/devin-open.mjs';
 import { ensureServer } from '../lib/ensure-server.mjs';
-import { defaultDataDir } from '../store.js';
+import { lastTurn } from '../lib/devin-turn.mjs';
+import { ensureWorkspace } from '../lib/workspaces.js';
+import { TIP_PROMPT, parseTips } from '../lib/tips.js';
+import { settleTips, turnCovered, markCovered, callModel } from '../index.js';
+import { Store, defaultDataDir } from '../store.js';
+import { normalizeKinds } from '../core.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -52,6 +57,61 @@ const input = await readStdin();
 let sessionId = '';
 try { sessionId = String(JSON.parse(input).session_id || ''); } catch { /* 空 stdin */ }
 if (!sessionId) sessionId = (activeSession() || {}).id || '';
+
+/** 往 agent 上下文注一句话（UserPromptSubmit 的 additionalContext 通道）。 */
+const inject = text => {
+  try {
+    process.stdout.write(JSON.stringify({
+      hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: text }
+    }));
+  } catch { /* 注不进去就算了 */ }
+};
+
+/** 蒸馏模型装配（一次定型）：dataDir/model.json > 环境变量 > 无（走鞭策）。 */
+function resolveModel() {
+  let cfg = {};
+  try { cfg = JSON.parse(fs.readFileSync(path.join(dataDir, 'model.json'), 'utf8')) || {}; } catch { /* 没配置 */ }
+  const key = cfg.key || process.env.SAIBO_DEEPSEEK_KEY || process.env.DEEPSEEK_API_KEY || '';
+  if (!key) return null;
+  const base = cfg.base || process.env.SAIBO_BASE_URL || 'https://api.deepseek.com';
+  const model = cfg.model || process.env.SAIBO_MODEL || 'deepseek-chat';
+  return input => callModel({
+    base, model, key, timeoutMs: 120000, maxTokens: 4000,
+    messages: [{ role: 'system', content: input.system }, { role: 'user', content: input.user }]
+  });
+}
+
+/**
+ * 发送 = 收账扳机（跟 harness 的轮次事件同构——平台干活不靠 agent 自觉）：
+ * 读 message_nodes 重建上一轮 → 没收过 → 有模型自己蒸馏落账；没模型往上下文催。
+ * seq = 用户消息 node_id，跟 saibo-mcp 的 record_turn 同一套——防重是共享的。
+ */
+async function harvestLastTurn(sid) {
+  const turn = lastTurn(sid);
+  if (!turn || !turn.pair.user) return;
+  const ws = ensureWorkspace(dataDir, [sid], turn.pair.user, '');
+  const store = new Store({ dataDir, kinds: normalizeKinds(null) }).load();
+  if (turnCovered(store, sid, turn.userNodeId)) return;
+  const model = resolveModel();
+  if (!model) {
+    inject('saibo：上一轮还没收账。本轮收尾请把「助手输出+这条用户消息」自蒸馏成贴士调 saibo.record_turn（tips 参数，一行一条 STATE | TITLE | CONTENT：干活标 TASK/DONE，卡住标 BLOCKED，规矩标 RULE，事实标 NOTE）。');
+    return;
+  }
+  try {
+    const out = await model({
+      system: TIP_PROMPT,
+      user: ['【这一回合里助手和工具的输出】', turn.pair.assistant || '（空）', '',
+        '【这一轮用户说的】', turn.pair.user].join('\n')
+    });
+    const tips = parseTips((out && out.text) || '');
+    const texts = tips.length
+      ? settleTips(store, { workspaceId: ws.id, sessionId: sid, pair: turn.pair }, tips, null, model)
+      : [];
+    markCovered(dataDir, sid, turn.userNodeId, turn.userNodeId);
+    inject(`saibo 已自动收账上一轮（${tips.length} 贴，车间 ${ws.id}）——无需再调 saibo.record_turn。`);
+  } catch { /* 收账失败下轮再说，不挡用户 */ }
+}
+await harvestLastTurn(sessionId);
 
 const hit = await ensureServer({ dataDir, spawnPath: path.join(here, 'serve.mjs') });
 if (!hit) process.exit(0);

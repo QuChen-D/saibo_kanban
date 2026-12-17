@@ -630,7 +630,7 @@ function mergeRange(ranges, lo, hi) {
   return out;
 }
 
-function markCovered(dataDir, sessionId, lo, hi) {
+export function markCovered(dataDir, sessionId, lo, hi) {
   const covered = readCovered(dataDir);
   // 旧配方的区段不能并进来：配方对不上的覆盖等于没收过
   const base = coveredRuleOf(covered, sessionId) === HARVEST_RULE
@@ -645,6 +645,23 @@ function markCovered(dataDir, sessionId, lo, hi) {
 
 function inRanges(ranges, seq) {
   return ranges.some(r => seq >= r[0] && seq <= r[1]);
+}
+
+/**
+ * 这一轮收过没：覆盖游标区间 + 已落贴士的 seq 区间并集——
+ * 钩子自动收和 agent 手动 record_turn 两条路共用的防重闸。
+ */
+export function turnCovered(store, sessionId, seq) {
+  const covered = readCovered(store.dataDir);
+  let ranges = coveredRuleOf(covered, sessionId) === HARVEST_RULE
+    ? coveredRanges(covered, sessionId) : [];
+  for (const tip of readTips(store.dataDir)) {
+    const src = tip && tip.source;
+    if (!src || src.sessionId !== sessionId) continue;
+    const lo = Number(src.seqLo), hi = Number(src.seqHi);
+    if (Number.isFinite(lo) && Number.isFinite(hi)) ranges = mergeRange(ranges, lo, hi);
+  }
+  return inRanges(ranges, seq);
 }
 
 /** 回扫进度（内存态）：界面轮询时拿来画「回扫 x/y」。 */
