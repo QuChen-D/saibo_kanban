@@ -19,7 +19,7 @@ import { ensureServer } from '../lib/ensure-server.mjs';
 import { lastTurn } from '../lib/devin-turn.mjs';
 import { ensureWorkspace } from '../lib/workspaces.js';
 import { TIP_PROMPT, parseTips } from '../lib/tips.js';
-import { settleTips, turnCovered, markCovered, callModel } from '../index.js';
+import { settleTips, turnCovered, markCovered, callModel, autoConsolidate } from '../index.js';
 import { Store, defaultDataDir } from '../store.js';
 import { normalizeKinds } from '../core.js';
 
@@ -67,14 +67,19 @@ const inject = text => {
   } catch { /* 注不进去就算了 */ }
 };
 
-/** 蒸馏模型装配（一次定型）：dataDir/model.json > 环境变量 > 无（走鞭策）。 */
-function resolveModel() {
+/** 模型装配（一次定型）：dataDir/model.json > 环境变量 > 无（走鞭策/host）。 */
+function modelConfig() {
   let cfg = {};
   try { cfg = JSON.parse(fs.readFileSync(path.join(dataDir, 'model.json'), 'utf8')) || {}; } catch { /* 没配置 */ }
-  const key = cfg.key || process.env.SAIBO_DEEPSEEK_KEY || process.env.DEEPSEEK_API_KEY || '';
+  return {
+    key: cfg.key || process.env.SAIBO_DEEPSEEK_KEY || process.env.DEEPSEEK_API_KEY || '',
+    base: cfg.base || process.env.SAIBO_BASE_URL || 'https://api.deepseek.com',
+    model: cfg.model || process.env.SAIBO_MODEL || 'deepseek-chat'
+  };
+}
+function resolveModel() {
+  const { key, base, model } = modelConfig();
   if (!key) return null;
-  const base = cfg.base || process.env.SAIBO_BASE_URL || 'https://api.deepseek.com';
-  const model = cfg.model || process.env.SAIBO_MODEL || 'deepseek-chat';
   return input => callModel({
     base, model, key, timeoutMs: 120000, maxTokens: 4000,
     messages: [{ role: 'system', content: input.system }, { role: 'user', content: input.user }]
@@ -108,6 +113,9 @@ async function harvestLastTurn(sid) {
       ? settleTips(store, { workspaceId: ws.id, sessionId: sid, pair: turn.pair }, tips, null, model)
       : [];
     markCovered(dataDir, sid, turn.userNodeId, turn.userNodeId);
+    // 攒包大扫除：并目+全目重折+卡对齐——跟 record_turn 同一条支线，不丢
+    const fakeCtx = { get: n => n === 'credentials' ? { resolve: async () => ({ value: modelConfig().key }) } : null };
+    await Promise.resolve(autoConsolidate(fakeCtx, store, {}, sid)).catch(() => null);
     inject(`saibo 已自动收账上一轮（${tips.length} 贴，车间 ${ws.id}）——无需再调 saibo.record_turn。`);
   } catch { /* 收账失败下轮再说，不挡用户 */ }
 }
