@@ -29,6 +29,7 @@ import { TIP_PROMPT, parseTips } from '../lib/tips.js';
 import { workspaceForSession, appendWorkspace, newWorkspaceId, scopeOfSession } from '../lib/workspaces.js';
 import { fingerprintOfText } from '../lib/fingerprint.js';
 import { startBoardServer, notifyBoard, setCurrentSession } from '../lib/board-http.mjs';
+import { ensureServer } from '../lib/ensure-server.mjs';
 import { hostSession, sessionExists } from '../lib/host-session.mjs';
 import { readWorkspaces } from '../lib/workspaces.js';
 
@@ -217,8 +218,21 @@ const TOOLS = [
   }
 ];
 
+/**
+ * 发送就是对账扳机（跟 Devin 钩子同一条语义，全域通用）：每次工具调用
+ * 顺手查板服务出处——还是旧版残留就杀掉重拉。节流 30s + 后台跑，不挡调用。
+ */
+const SPAWN_PATH = path.join(path.dirname(fileURLToPath(import.meta.url)), 'serve.mjs');
+let lastSweep = 0;
+function freshnessSweep() {
+  if (Date.now() - lastSweep < 30_000) return;
+  lastSweep = Date.now();
+  ensureServer({ dataDir, spawnPath: SPAWN_PATH }).catch(() => { /* 对账失败不挡路 */ });
+}
+
 async function callTool(name, args) {
   args = args || {};
+  freshnessSweep();
   switch (name) {
     case 'board_view': {
       const s = resolveSession(args);

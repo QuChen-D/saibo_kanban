@@ -12,11 +12,10 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import http from 'node:http';
-import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { sessionProject, activeSession } from '../lib/host-session.mjs';
 import { devinBoardOpen } from '../lib/devin-open.mjs';
+import { ensureServer } from '../lib/ensure-server.mjs';
 import { defaultDataDir } from '../store.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -37,7 +36,6 @@ const dataDir = dataDirOf();
 // 开关：SAIBO_NO_WATCH=1 或台账目录丢 .board-off 文件，整链静默
 if (process.env.SAIBO_NO_WATCH === '1') process.exit(0);
 try { if (fs.existsSync(path.join(dataDir, '.board-off'))) process.exit(0); } catch { /* 继续 */ }
-const normDir = d => String(d || '').replace(/[\\/]+$/, '').replace(/\\/g, '/').toLowerCase();
 
 function readStdin(ms = 1500) {
   return new Promise(resolve => {
@@ -50,57 +48,12 @@ function readStdin(ms = 1500) {
   });
 }
 
-function ping(port, ms = 800) {
-  return new Promise(resolve => {
-    const req = http.get(`http://localhost:${port}/saibo-kanban/ping`, res => {
-      let body = '';
-      res.on('data', c => { body += c; });
-      res.on('end', () => { try { resolve(JSON.parse(body)); } catch { resolve(null); } });
-    });
-    req.on('error', () => resolve(null));
-    req.setTimeout(ms, () => { req.destroy(); resolve(null); });
-  });
-}
-
-/** 找挂着本台账的板服务：先读 board-port 指针文件，没有再扫口。 */
-async function findServer() {
-  try {
-    const p = Number(fs.readFileSync(path.join(dataDir, 'board-port'), 'utf8'));
-    const j = p && await ping(p);
-    if (j && j.name === 'saibo-kanban' && normDir(j.dataDir) === normDir(dataDir)) return { port: p, ping: j };
-  } catch { /* 指针文件没写/过期就扫口 */ }
-  for (let p = 3210; p < 3260; p += 1) {
-    const j = await ping(p);
-    if (j && j.name === 'saibo-kanban' && normDir(j.dataDir) === normDir(dataDir)) return { port: p, ping: j };
-  }
-  return null;
-}
-
-/** 板服务没在跑就拉一个独立 serve 进程——不依赖 MCP 是否活着。 */
-async function ensureServer() {
-  let hit = await findServer();
-  if (hit) return hit;
-  try {
-    spawn(process.execPath, [path.join(here, 'serve.mjs')], {
-      env: { ...process.env, SAIBO_DATA_DIR: dataDir },
-      detached: true,
-      stdio: 'ignore'
-    }).unref();
-  } catch { return null; }
-  for (let i = 0; i < 16; i += 1) {
-    await new Promise(r => setTimeout(r, 500));
-    hit = await findServer();
-    if (hit) return hit;
-  }
-  return null;
-}
-
 const input = await readStdin();
 let sessionId = '';
 try { sessionId = String(JSON.parse(input).session_id || ''); } catch { /* 空 stdin */ }
 if (!sessionId) sessionId = (activeSession() || {}).id || '';
 
-const hit = await ensureServer();
+const hit = await ensureServer({ dataDir, spawnPath: path.join(here, 'serve.mjs') });
 if (!hit) process.exit(0);
 
 // 观看桶键跟 openSse 同式：sessionProject(sid) || sid——同一项目共一桶
