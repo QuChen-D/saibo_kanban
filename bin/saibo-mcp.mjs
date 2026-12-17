@@ -286,7 +286,7 @@ async function callTool(name, args) {
       let texts;
       if (tipsText) {
         // 自蒸馏：Devin 自己就是模型——它写的贴士解析后直接落台账，零 API
-        texts = settleTips(store, { workspaceId: ws.id, sessionId: sid, pair }, parseTips(tipsText));
+        texts = settleTips(store, { workspaceId: ws.id, sessionId: sid, pair }, parseTips(tipsText), null, call);
       } else {
         texts = await harvestTurn(store, { workspaceId: ws.id, sessionId: sid, pair }, call);
       }

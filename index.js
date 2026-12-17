@@ -170,10 +170,10 @@ export async function dispatch(ctx, store, settings, turnState, method, args) {
         store.archive(args.id, { by: 'human', note: '完结回盒' });
         result.item = store.get(args.id);
       }
-      // 工位空了（回盒/挪搁架）→ 拉动补位
+      // 工位空了（回盒/挪搁架）→ 推归拢补位
       if (result.item.archived || result.item.status === 'backlog') {
         const wsId = laneOfRef(result.item.source && result.item.source.ref);
-        if (wsId) pullQueue(store, wsId, null);
+        if (wsId) reconcileLane(store, wsId, null, null);
       }
       return { item: publicItem(result.item), changed: result.changed, changes: result.changes };
     }
@@ -185,7 +185,7 @@ export async function dispatch(ctx, store, settings, turnState, method, args) {
       let lane = '';
       try { lane = laneOfRef(store.get(args.id).source && store.get(args.id).source.ref); } catch { /* 查不到也照删 */ }
       const result = store.remove(args.id, { by: 'human' });
-      if (lane) pullQueue(store, lane, null);
+      if (lane) reconcileLane(store, lane, null, null);
       return { id: result.id, title: result.title, removed: result.removed, repaired: result.repaired };
     }
     case 'brief': {
@@ -1068,6 +1068,24 @@ async function pullQueue(store, workspaceId, result, call) {
 }
 
 /**
+ * 归拢一道：把「板面 = 排名前 WIP_LIMIT 的可排队目」这个不变量修回来。
+ * 每个改变等式的事件（贴士落账、工位空出、手动改卡）当场推一次——
+ * 没有守护、没有轮询、不攒包。同车间内串行，防并发归拢重发同一目。
+ */
+const laneReconcile = new Map();
+export function reconcileLane(store, workspaceId, result, call) {
+  const prev = laneReconcile.get(workspaceId) || Promise.resolve();
+  const next = prev.then(async () => {
+    const folded = foldedMatters(store, workspaceId);
+    if (result) result.folded = folded.length;
+    for (const f of folded) issueCard(store, workspaceId, f.matter, f.fold, result);
+    await pullQueue(store, workspaceId, result, call);
+  }).catch(() => { /* 归拢失败不拖垮上游——台账在，下回事件再修 */ });
+  laneReconcile.set(workspaceId, next);
+  return next;
+}
+
+/**
  * 发卡器：看折叠产物机械执行，不判断。
  * 有活卡 → 标题/任务/状态变了才动；没活卡 → 可排队的目进排队区；
  * 折叠出 backlog → 活卡挪搁架。完结不发——完结只能人点（判三在人）。
@@ -1316,11 +1334,8 @@ async function consolidateInner(ctx, store, args, settings) {
   result.folded = folded.length;
   packState.set(sessionId, { stage: '折叠 ' + folded.length + ' 线', at: new Date().toISOString() });
 
-  // ③ 发卡：活卡跟折叠对齐，没卡的目进排队区
-  for (const f of folded) issueCard(store, workspace.id, f.matter, f.fold, result);
-
-  // ④ 拉动：工位空就按相关度补位，进板前撞殷鉴
-  await pullQueue(store, workspace.id, result, call);
+  // ③④ 发卡+拉动：跟事件归拢同一条 reconcileLane——收纳是推的大号版
+  await reconcileLane(store, workspace.id, result, call);
   packState.set(sessionId, { stage: '发卡 ' + result.cards.issued + ' 张', at: new Date().toISOString() });
 
   // 包账：监工台「最近一包」的数据源
@@ -1641,14 +1656,14 @@ export async function harvestTurn(store, { workspaceId, sessionId, pair, started
   const tips = parseTips(out.text);
   // 模型说「没有」也是收过了——水位线照样往前推，下轮不重复收
   if (!tips.length) { trace('skip', { why: 'parse-empty' }); return []; }
-  return settleTips(store, { workspaceId, sessionId, pair, startedAt }, tips, trace);
+  return settleTips(store, { workspaceId, sessionId, pair, startedAt }, tips, trace, call);
 }
 
 /**
  * 贴士落台账的纯脚本段（宿主无关）：解析好的贴士 → 归卷 → 本体+挂接行。
  * Devin 自蒸馏路径直接调它——模型那步在宿主侧被 Devin 自己顶掉了，零 API。
  */
-export function settleTips(store, { workspaceId, sessionId, pair, startedAt }, tips, trace) {
+export function settleTips(store, { workspaceId, sessionId, pair, startedAt }, tips, trace, call) {
   trace = trace || (() => {});
   const filed = fileTips(store, workspaceId, tips);
   const turnStartedAt = new Date(startedAt || Date.now()).toISOString();
@@ -1674,7 +1689,12 @@ export function settleTips(store, { workspaceId, sessionId, pair, startedAt }, t
     const label = (f.tip.title || '') + ' ' + (f.tip.content || '');
     if (!texts.includes(label)) texts.push(label);
   }
-  if (linkRows.length) appendLinks(store.dataDir, linkRows);
+  if (linkRows.length) {
+    appendLinks(store.dataDir, linkRows);
+    // 事件推归拢：贴士落账当场修「板面=前 WIP_LIMIT 可排队目」——
+    // 不攒包、不等守护。call 是接入侧装配的判官，没有就挂原判词。
+    reconcileLane(store, workspaceId, null, call || null);
+  }
   trace('done', { tips: idOf.size, links: linkRows.length });
   return texts;
 }
