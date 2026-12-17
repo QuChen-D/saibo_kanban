@@ -11,10 +11,11 @@ description: 用赛博看板记账：开工看板、每轮自蒸馏记贴士、�
 ## 看板页面
 
 MCP server 起的时候看板页已经随会话起好（Devin 没有界面挂载点，页面服务跟着 MCP 走）。
-**开页不用 agent 管**：插件注册了会话钩子（`hooks.json` 的 UserPromptSubmit/SessionStart），
-用户一发消息就跑 `bin/ensure-board.mjs`——项目窗口里没有看板页在看（SSE 按项目数观看者）
-就从 Devin 扩展宿主的调试口把它开进 IDE 内置浏览器，板落本项目那个窗口，一个项目一块板。
-全程不经过 agent；stdin 里宿主直接给 session_id，归属也不用猜。
+**开页不用 agent 管**：插件注册了会话钩子（`hooks.json` 的 UserPromptSubmit/SessionStart）——
+用户一发消息 Devin 就跑 `bin/ensure-board.mjs`，stdin 里宿主直接给 session_id，
+归属不用猜。项目窗口里没有看板页在看（SSE 按项目数观看者），就从 Devin
+扩展宿主的调试口把它开进 IDE 内置浏览器，板落本项目那个窗口，一个项目一块板。
+全程不经过 agent；`SAIBO_NO_WATCH=1` 或台账目录丢 `.board-off` 整链关掉。
 页面跟 DSH 里是同一份前端。
 
 ## 每轮的节奏

@@ -34,6 +34,9 @@ function dataDirOf() {
 }
 
 const dataDir = dataDirOf();
+// 开关：SAIBO_NO_WATCH=1 或台账目录丢 .board-off 文件，整链静默
+if (process.env.SAIBO_NO_WATCH === '1') process.exit(0);
+try { if (fs.existsSync(path.join(dataDir, '.board-off'))) process.exit(0); } catch { /* 继续 */ }
 const normDir = d => String(d || '').replace(/[\\/]+$/, '').replace(/\\/g, '/').toLowerCase();
 
 function readStdin(ms = 1500) {
