@@ -77,8 +77,6 @@ window.__ModuleLoader__.load({
       .sk-btn.primary { background:var(--dsw-alias-brand-primary,#2563eb); border-color:var(--dsw-alias-brand-primary,#2563eb); color:#fff; }
       .sk-btn.danger { color:var(--dsw-alias-state-error-primary,#dc2626); }
       .sk-body { flex:1; min-height:0; overflow:auto; padding:14px 18px 40px; }
-      .sk-quick { display:flex; gap:8px; align-items:center; margin-bottom:12px; background:var(--dsw-alias-bg-layer-1,#fff); border:1px solid var(--dsw-alias-border-l1,#e6e7eb); border-radius:10px; padding:8px 12px; }
-      .sk-quick input { flex:1; border:0; outline:none; background:transparent; color:inherit; font:inherit; padding:4px; }
       .sk-quick .sk-k { color:var(--dsw-alias-label-secondary,#6b7280); font-size:12px; }
       .sk-counter { display:inline-flex; align-items:center; gap:6px; border:1px solid var(--dsw-alias-border-l1,#e6e7eb); background:var(--dsw-alias-bg-layer-1,#fff); border-radius:999px; padding:4px 12px; font-size:12px; font-weight:550; color:var(--dsw-alias-label-secondary,#6b7280); cursor:pointer; }
       .sk-counter:hover { border-color:var(--dsw-alias-border-l2,#c9ccd3); color:var(--dsw-alias-label-primary,#17181a); }
@@ -224,12 +222,6 @@ window.__ModuleLoader__.load({
         '已保存'
       ), [run]);
 
-      const create = useCallback(title => {
-        const t = title.trim();
-        if (!t) return;
-        run(() => api('create', { title: t, status: 'todo', sessionId }), '已新建');
-      }, [run, sessionId]);
-
       const setStatus = useCallback((item, status) => {
         if (item.status === status) return;
         update(item.id, item.rev, { status });
@@ -370,14 +362,6 @@ window.__ModuleLoader__.load({
               setImp({ name: file.name, data: null, summary: null, error: err.message });
             } finally { setImpBusy(false); }
           }
-        })
-      );
-
-      const quick = h('div', { className: 'sk-quick' },
-        h('span', { className: 'sk-k' }, '＋'),
-        h('input', {
-          placeholder: '快加一条（回车进待办）',
-          onKeyDown: e => { if (e.key === 'Enter') { create(e.currentTarget.value); e.currentTarget.value = ''; } }
         })
       );
 
@@ -549,9 +533,8 @@ window.__ModuleLoader__.load({
         head,
         h('div', { className: 'sk-body' },
           error ? h('div', { className: 'sk-empty', style: { color: 'var(--dsw-alias-state-error-primary,#dc2626)' } }, error) : null,
-          quick,
           !data ? h('div', { className: 'sk-empty' }, '读取中…')
-            : lanes.length === 0 ? h('div', { className: 'sk-empty' }, '板上还没有活卡。聊起来，事目长出稿卡自然发出来；或在上面快加。')
+            : lanes.length === 0 ? h('div', { className: 'sk-empty' }, '板上还没有活卡。聊起来，事目长出稿卡自然发出来。')
               : lanes.map(laneView),
           queue.length ? h('div', { className: 'sk-rack' },
             h('div', { className: 'sk-rack-bar', onClick: () => setQueueOpen(v => !v) },
@@ -684,6 +667,8 @@ window.__ModuleLoader__.load({
       const seq = props && Number.isFinite(props.seq) ? props.seq : NaN;
       const pulse = props && Number.isFinite(props.pulse) ? props.pulse : 0;
       const workspaceId = props && props.workspaceId ? props.workspaceId : '';
+      const wsList = props && Array.isArray(props.wsList) ? props.wsList : null;
+      const onPickWorkspace = props && typeof props.onPickWorkspace === 'function' ? props.onPickWorkspace : null;
       const key = workspaceId || sessionId;   // 手动钉的车间优先于会话归属
       const store = useWsStore();
       const isLatest = useLatestTurn(sessionId, seq);
@@ -763,9 +748,18 @@ window.__ModuleLoader__.load({
         h('div', { className: 'skw-box' },
           h('div', { className: 'skw-box-bar' },
             h('span', { className: 'skw-label' }, '工作区 · '),
-            // 显示名源头化：proj 显项目目录真名，sess 显会话名——只读，不编辑
-            h('span', { className: 'skw-label', style: { fontWeight: 600 } },
-              data && data.workspace && (data.workspace.name || data.workspace.title) || '（未命名）'),
+            // 显示名源头化：proj 显项目目录真名，sess 显会话名——只读，不编辑；
+            // 宿主递了车间名单+换车间回调就是切换器，没有就退成只读文本
+            wsList && onPickWorkspace
+              ? h('select', {
+                className: 'skw-label', value: data && data.workspace ? data.workspace.id : '',
+                style: { fontWeight: 600, font: 'inherit', color: 'inherit', background: 'transparent', border: '0', outline: 'none', maxWidth: '240px', cursor: 'pointer' },
+                onChange: e => onPickWorkspace(e.target.value)
+              },
+                h('option', { value: '' }, '跟随会话'),
+                wsList.map(ws => h('option', { key: ws.id, value: ws.id }, ws.name || ws.title || ws.id)))
+              : h('span', { className: 'skw-label', style: { fontWeight: 600 } },
+                data && data.workspace && (data.workspace.name || data.workspace.title) || '（未命名）'),
             h('button', {
               className: 'skw-icon',
               disabled: refreshing,
