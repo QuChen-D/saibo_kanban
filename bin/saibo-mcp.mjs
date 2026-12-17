@@ -23,7 +23,8 @@ import { normalizeKinds } from '../core.js';
 import { createTools } from '../tools.js';
 import {
   boardView, consolidateWorkspace, autoConsolidate, harvestTurn, settleTips,
-  foldMatter, ledgerOfMatter, callModel, markCovered, turnCovered
+  foldMatter, ledgerOfMatter, callModel, markCovered, turnCovered,
+  applyJudgment, pendingJudges
 } from '../index.js';
 import { TIP_PROMPT, parseTips } from '../lib/tips.js';
 import { workspaceForSession, appendWorkspace, newWorkspaceId, scopeOfSession, ensureWorkspace } from '../lib/workspaces.js';
@@ -179,6 +180,15 @@ const TOOLS = [
     inputSchema: { type: 'object', properties: {
       sessionId: { type: 'string', description: '空则自动取宿主当前会话' }
     } }
+  },
+  {
+    name: 'judge',
+    description: '回判词：卡上板撞了殷鉴、案情递到你这了（record_turn/board_view 响应里的 pendingJudges）。你判完把 warn 递回来——鉴注补写进卡体，判三在人。',
+    inputSchema: { type: 'object', properties: {
+      cardRef: { type: 'string', description: 'pendingJudges 的键（workspaceId/matterId）' },
+      cardId: { type: 'string', description: '或直接给卡 id' },
+      warn: { type: 'string', description: '你的判词：这张新卡是不是重蹈覆辙，一句话提醒；判 CLEAR 就传空' }
+    } }
   }
 ];
 
@@ -205,6 +215,8 @@ async function callTool(name, args) {
       if (boardUrl) out.boardUrl = s.id
         ? boardUrl + '?sessionId=' + encodeURIComponent(s.id)
         : boardUrl;
+      const pj = s.id ? pendingJudges(store, (workspaceForSession(dataDir, s.id) || {}).id) : pendingJudges(store);
+      if (Object.keys(pj).length) out.pendingJudges = pj;
       return out;
     }
     case 'board_search':
@@ -255,7 +267,7 @@ async function callTool(name, args) {
       let texts;
       if (tipsText) {
         // 自蒸馏：Devin 自己就是模型——它写的贴士解析后直接落台账，零 API
-        texts = settleTips(store, { workspaceId: ws.id, sessionId: sid, pair }, parseTips(tipsText), null, call);
+        texts = settleTips(store, { workspaceId: ws.id, sessionId: sid, pair }, parseTips(tipsText), null, call || 'host');
       } else {
         texts = await harvestTurn(store, { workspaceId: ws.id, sessionId: sid, pair }, call);
       }
@@ -263,7 +275,16 @@ async function callTool(name, args) {
       // 攒够一包自动收——跟 DSH 那条 autoConsolidate 一个引擎（早退返回 null 不是 promise）
       const packed = await Promise.resolve(autoConsolidate(fakeCtx, store, {}, sid)).catch(() => null);
       notifyBoard();
-      return { ok: true, workspace: ws.id, seq, tips: texts ? texts.length : 0, texts: texts || [], packed: Boolean(packed) };
+      const out = { ok: true, workspace: ws.id, seq, tips: texts ? texts.length : 0, texts: texts || [], packed: Boolean(packed) };
+      // 宿主判官的案情递进来：本轮发卡撞了殷鉴的，案情挂响应里等判
+      const pj = pendingJudges(store, ws.id);
+      if (Object.keys(pj).length) out.pendingJudges = pj;
+      return out;
+    }
+    case 'judge': {
+      const out = applyJudgment(store, { cardRef: args.cardRef, cardId: args.cardId, warn: args.warn });
+      notifyBoard();
+      return out;
     }
     case 'consolidate': {
       const s = resolveSession(args);

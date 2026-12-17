@@ -19,7 +19,7 @@ import { ensureServer } from '../lib/ensure-server.mjs';
 import { lastTurn } from '../lib/devin-turn.mjs';
 import { ensureWorkspace } from '../lib/workspaces.js';
 import { TIP_PROMPT, parseTips } from '../lib/tips.js';
-import { settleTips, turnCovered, markCovered, callModel, autoConsolidate } from '../index.js';
+import { settleTips, turnCovered, markCovered, callModel, autoConsolidate, pendingJudges } from '../index.js';
 import { Store, defaultDataDir } from '../store.js';
 import { normalizeKinds } from '../core.js';
 
@@ -110,13 +110,17 @@ async function harvestLastTurn(sid) {
     });
     const tips = parseTips((out && out.text) || '');
     const texts = tips.length
-      ? settleTips(store, { workspaceId: ws.id, sessionId: sid, pair: turn.pair }, tips, null, model)
+      ? settleTips(store, { workspaceId: ws.id, sessionId: sid, pair: turn.pair }, tips, null, model || 'host')
       : [];
     markCovered(dataDir, sid, turn.userNodeId, turn.userNodeId);
     // 攒包大扫除：并目+全目重折+卡对齐——跟 record_turn 同一条支线，不丢
     const fakeCtx = { get: n => n === 'credentials' ? { resolve: async () => ({ value: modelConfig().key }) } : null };
     await Promise.resolve(autoConsolidate(fakeCtx, store, {}, sid)).catch(() => null);
-    inject(`saibo 已自动收账上一轮（${tips.length} 贴，车间 ${ws.id}）——无需再调 saibo.record_turn。`);
+    const pj = pendingJudges(store, ws.id);
+    const pjNote = Object.keys(pj).length
+      ? `另有 ${Object.keys(pj).length} 张卡撞了殷鉴待判——案情在 record_turn/board_view 响应的 pendingJudges 里，判了调 saibo.judge。`
+      : '';
+    inject(`saibo 已自动收账上一轮（${tips.length} 贴，车间 ${ws.id}）——无需再调 saibo.record_turn。${pjNote}`);
   } catch { /* 收账失败下轮再说，不挡用户 */ }
 }
 await harvestLastTurn(sessionId);

@@ -27,6 +27,7 @@ import { appendLinks, readLinks, retagLinks } from './lib/linklog.js';
 import { appendPack } from './lib/packs.js';
 import { relatedOf, saveRelated } from './lib/related.js';
 import { buildIndex, grams, searchIndex } from './lib/recall.js';
+import { appendJudge, readJudges, clearJudge } from './lib/judges.mjs';
 
 export const inject = ['tools', 'webServer'];
 
@@ -1012,11 +1013,13 @@ function precedentPool(store) {
 const PRECEDENT_THRESHOLD = 1.5;
 
 /**
- * 撞库：拿卡的标题+任务检索鉴库，命中不低→一次模型判官。
- * 判官只做提醒：WARN 挂鉴注，CLEAR 放行。没 key、模型没回话——都放行，
- * 鉴注是锦上添花，不能因为它挡住发卡。
+ * 撞库：拿卡的标题+任务检索鉴库，命中不低→判官。
+ * judge 三态（入口一次装配，这里只管用）：
+ *   function → api 型，{system,user}→{text} 同步判
+ *   'host'   → 宿主型（Devin agent）：案情落 pending-judges，宿主判了补写
+ *   null     → 缺岗：挂原判词，不解读但提醒还在
  */
-async function precedentCheck(store, candidate, call) {
+async function precedentCheck(store, candidate, judge, cardRef) {
   const pool = precedentPool(store);
   if (!pool.length) return '';
   const items = new Map();
@@ -1037,16 +1040,26 @@ async function precedentCheck(store, candidate, call) {
   const hits = searchIndex(index, items, [{ text: query, weight: 1 }],
     { limit: 3, threshold: PRECEDENT_THRESHOLD, minIdf: 0 });
   if (!hits.length) return '';
-  // 判官不在岗（没 key）：命中了就挂原判词——不解读但提醒还在，偏向多留
-  if (typeof call !== 'function') {
+  const verdicts = hits.map(hit => '- ' + (hit.item.title || '') + ': '
+    + String(hit.item.body || '').slice(0, 200)).join(LF);
+  if (judge === 'host') {
+    // 案情递宿主（Devin agent 就是判官）：落盘 + 卡上标待判，
+    // agent 在 record_turn/board_view 的 pendingJudges 里领案情、saibo.judge 回判
+    appendJudge(store.dataDir, cardRef || '', {
+      workspaceId: candidate.matter.workspaceId || '',
+      cardTitle: String(candidate.fold.cardTitle || candidate.matter.title || ''),
+      query, verdicts
+    });
+    return '（待判：案情已递宿主，判词回来前先看原判词）' + (hits[0].item.title || '') + '：'
+      + String(hits[0].item.body || '').slice(0, 200);
+  }
+  if (typeof judge !== 'function') {
     const top = hits[0].item;
     return '（未判，原判词）' + (top.title || '') + '：'
       + String(top.body || '').slice(0, 200);
   }
-  const verdicts = hits.map(hit => '- ' + (hit.item.title || '') + ': '
-    + String(hit.item.body || '').slice(0, 200)).join(LF);
   try {
-    const out = await call({
+    const out = await judge({
       system: PRECEDENT_PROMPT,
       user: 'NEW ITEM:\n' + query + '\n\nPAST VERDICTS:\n' + verdicts
     });
@@ -1060,13 +1073,14 @@ async function precedentCheck(store, candidate, call) {
  * 拉动补位：工位空出来才进卡——不是工单被产出来就上板，
  * 是板上有位置了把最相关的工单拉进来。进板前先撞殷鉴。
  */
-async function pullQueue(store, workspaceId, result, call) {
+async function pullQueue(store, workspaceId, result, judge) {
   try {
     let slots = WIP_LIMIT - wipCount(store, workspaceId);
     if (slots <= 0) return;
     for (const c of rankQueue(store, workspaceId, queueCandidates(store, workspaceId))) {
       if (slots <= 0) break;
-      const warn = await precedentCheck(store, c, call);
+      const ref = workspaceId + '/' + c.matter.id;
+      const warn = await precedentCheck(store, c, judge, ref);
       const last = c.ledger && c.ledger.length ? c.ledger[c.ledger.length - 1] : null;
       const body = String(c.fold.task || (last && (last.content || last.text)) || '').slice(0, 1800)
         + (warn ? LF + LF + '⚠ 鉴注：' + warn : '');
@@ -1090,16 +1104,49 @@ async function pullQueue(store, workspaceId, result, call) {
  * 没有守护、没有轮询、不攒包。同车间内串行，防并发归拢重发同一目。
  */
 const laneReconcile = new Map();
-export function reconcileLane(store, workspaceId, result, call) {
+export function reconcileLane(store, workspaceId, result, judge) {
   const prev = laneReconcile.get(workspaceId) || Promise.resolve();
   const next = prev.then(async () => {
     const folded = foldedMatters(store, workspaceId);
     if (result) result.folded = folded.length;
     for (const f of folded) issueCard(store, workspaceId, f.matter, f.fold, result);
-    await pullQueue(store, workspaceId, result, call);
+    await pullQueue(store, workspaceId, result, judge);
   }).catch(() => { /* 归拢失败不拖垮上游——台账在，下回事件再修 */ });
   laneReconcile.set(workspaceId, next);
   return next;
+}
+
+/**
+ * 宿主判词回写：agent 领走案情（pending-judges.json）判完递 warn 回来——
+ * 按 ref 找卡，卡体里的「待判」鉴注换成真判词，案情清档。判三在人不变。
+ */
+export function applyJudgment(store, { cardRef, cardId, warn }) {
+  const judges = readJudges(store.dataDir);
+  const ref = cardRef || Object.keys(judges).find(k => k === cardId) || cardId;
+  if (!ref) return { ok: false, error: '缺 cardRef/cardId' };
+  const item = [...store.items.values()].find(i => {
+    const r = i && i.source && i.source.ref;
+    return r === ref && !i.archived;
+  });
+  if (!item) return { ok: false, error: `卡没找到（${ref}）` };
+  const verdict = String(warn || '').trim();
+  const body = String(item.body || '').replace(/⚠ 鉴注：（待判[^\n]*/g, '').trimEnd();
+  store.update(item.id, {
+    body: verdict ? body + LF + LF + '⚠ 鉴注：' + verdict : body
+  }, { expectedRev: item.rev, by: 'ai', note: '宿主判词' });
+  clearJudge(store.dataDir, ref);
+  return { ok: true, item: publicItem(store.get(item.id)) };
+}
+
+/** 待判案情（页面/工具响应透给宿主看）。 */
+export function pendingJudges(store, workspaceId) {
+  const all = readJudges(store.dataDir);
+  const out = {};
+  for (const [ref, j] of Object.entries(all)) {
+    if (workspaceId && j.workspaceId && j.workspaceId !== workspaceId) continue;
+    out[ref] = j;
+  }
+  return out;
 }
 
 /**
