@@ -26,7 +26,7 @@ import {
   foldMatter, ledgerOfMatter, callModel
 } from '../index.js';
 import { TIP_PROMPT, parseTips } from '../lib/tips.js';
-import { workspaceForSession, appendWorkspace, newWorkspaceId } from '../lib/workspaces.js';
+import { workspaceForSession, appendWorkspace, newWorkspaceId, scopeOfSession } from '../lib/workspaces.js';
 import { fingerprintOfText } from '../lib/fingerprint.js';
 import { startBoardServer, notifyBoard, setCurrentSession } from '../lib/board-http.mjs';
 import { hostSession, sessionExists } from '../lib/host-session.mjs';
@@ -61,6 +61,8 @@ function resolveSession(args) {
 }
 
 const store = new Store({ dataDir, kinds: normalizeKinds(null) }).load();
+// scope 迁移（幂等）：老车间补上归属键，假会话清账
+try { const { migrateScope } = await import('../lib/migrate.mjs'); migrateScope(dataDir); } catch { /* 迁移失败不挡路 */ }
 const readTools = Object.fromEntries(
   createTools(store, { kinds: normalizeKinds(null), maxBriefChars: 4000, dataDir })
     .map(t => [t.name, t])
@@ -153,7 +155,7 @@ function ensureWorkspace(sessionIds, firstUserText, title) {
   const name = cleanTitle || ids[0];
   const row = {
     v: 1, id: newWorkspaceId(), title: name, what: name, summary: '', content: '',
-    state: 'draft', sessions: ids,
+    state: 'draft', scope: scopeOfSession(ids[0]), sessions: ids,
     fingerprint: fingerprintOfText(firstUserText || ''),
     fingerprintHint: '', rev: 1, createdAt: now, updatedAt: now, by: 'devin-mcp'
   };

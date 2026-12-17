@@ -12,7 +12,7 @@ import { normalizeKinds, BoardError, condenseBody } from './core.js';
 import { readXlsxBuffer } from './lib/xlsx.js';
 import { buildImport, describeImport } from './lib/import-map.js';
 import {
-  workspaceForSession, appendWorkspace, readWorkspaces, newWorkspaceId, resolveWorkspace
+  workspaceForSession, appendWorkspace, readWorkspaces, newWorkspaceId, resolveWorkspace, scopeOfSession
 } from './lib/workspaces.js';
 import { fingerprintOf, fingerprintHintOf, fingerprintOfText, fingerprintHintOfText } from './lib/fingerprint.js';
 import {
@@ -296,6 +296,7 @@ function ensureWorkspace(store, sessionId, print, by) {
     what: '',
     content: '',
     state: 'draft',
+    scope: scopeOfSession(sessionId),
     sessions: [sessionId],
     fingerprint: print.hash,
     fingerprintHint: print.hint,
