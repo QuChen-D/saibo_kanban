@@ -135,6 +135,7 @@ window.__ModuleLoader__.load({
 
     function Panel(props) {
       const sessionId = props && props.sessionId ? props.sessionId : '';
+      const pulse = props && Number.isFinite(props.pulse) ? props.pulse : 0;
       const [data, setData] = useState(null);
       const [query, setQuery] = useState('');
       const [error, setError] = useState('');
@@ -167,7 +168,8 @@ window.__ModuleLoader__.load({
         } catch (e) { setError(e.message); }
       }, [sessionId]);
 
-      useEffect(() => { load(); }, [load]);
+      // pulse：服务端推的台账变更——原地刷数据，不重挂组件（滚动/展开态都保住）
+      useEffect(() => { load(); }, [load, pulse]);
 
       // 轮询：后台管线（回扫、收纳、发卡）有动作时板自己跟上
       useEffect(() => {
@@ -679,6 +681,7 @@ window.__ModuleLoader__.load({
     function TurnWorkspaceTail(props) {
       const sessionId = props && props.sessionId ? props.sessionId : '';
       const seq = props && Number.isFinite(props.seq) ? props.seq : NaN;
+      const pulse = props && Number.isFinite(props.pulse) ? props.pulse : 0;
       const store = useWsStore();
       const isLatest = useLatestTurn(sessionId, seq);
 
@@ -698,6 +701,11 @@ window.__ModuleLoader__.load({
         }
         if (!wsStore.data && !wsStore.loading) loadWorkspace(sessionId);
       }, [sessionId]);
+
+      // 台账变更推送（pulse）：工作区数据原地刷新
+      useEffect(() => {
+        if (sessionId && wsStore.sessionId === sessionId) loadWorkspace(sessionId);
+      }, [pulse]);
 
       // 回扫/收纳在后台跑，轮询让进度和发卡自己浮上来
       useEffect(() => {
@@ -801,7 +809,7 @@ window.__ModuleLoader__.load({
               'aria-label': store.open ? '关' : '开'
             }, h('span', { className: 'knob' }))
           ),
-          store.open ? h('div', { className: 'skw-body' }, h(Panel, { sessionId })) : null
+          store.open ? h('div', { className: 'skw-body' }, h(Panel, { sessionId, pulse })) : null
         )
       );
     }
