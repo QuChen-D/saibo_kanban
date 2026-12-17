@@ -12,7 +12,7 @@ import { normalizeKinds, BoardError, condenseBody } from './core.js';
 import { readXlsxBuffer } from './lib/xlsx.js';
 import { buildImport, describeImport } from './lib/import-map.js';
 import {
-  workspaceForSession, appendWorkspace, readWorkspaces, newWorkspaceId, resolveWorkspace, scopeOfSession
+  workspaceForSession, appendWorkspace, readWorkspaces, newWorkspaceId, resolveWorkspace, scopeOfSession, displayOf
 } from './lib/workspaces.js';
 import { fingerprintOf, fingerprintHintOf, fingerprintOfText, fingerprintHintOfText } from './lib/fingerprint.js';
 import {
@@ -376,6 +376,7 @@ export function workspaceView(ctx, store, turnState, args, settings) {
     workspace: workspace ? {
       id: workspace.id,
       title: workspace.what || workspace.title || '',
+      name: displayOf(workspace),
       updatedAt: workspace.updatedAt || ''
     } : null,
     sweep: sweepState.get(sessionId) || null,
@@ -396,7 +397,10 @@ export function boardView(store, args) {
   const workspaces = readWorkspaces(store.dataDir);
   const wsTitle = new Map(workspaces.map(ws => [ws.id, ws.what || ws.title || ws.id]));
 
-  const own = sessionId ? workspaceForSession(store.dataDir, sessionId) : null;
+  // workspaceId 直查（用户手动切车间）；否则按会话归属解
+  const own = args.workspaceId
+    ? workspaces.find(ws => ws.id === args.workspaceId && ws.state !== 'merged') || null
+    : sessionId ? workspaceForSession(store.dataDir, sessionId) : null;
   const ownId = own ? own.id : '';
   const relatedHits = ownId ? relatedOf(store.dataDir, ownId) : [];
   const relatedIds = [...new Set(relatedHits.map(hit => hit.ws))]

@@ -135,6 +135,7 @@ window.__ModuleLoader__.load({
 
     function Panel(props) {
       const sessionId = props && props.sessionId ? props.sessionId : '';
+      const workspaceId = props && props.workspaceId ? props.workspaceId : '';
       const pulse = props && Number.isFinite(props.pulse) ? props.pulse : 0;
       const [data, setData] = useState(null);
       const [query, setQuery] = useState('');
@@ -162,11 +163,11 @@ window.__ModuleLoader__.load({
 
       const load = useCallback(async () => {
         try {
-          const r = await api('board', { sessionId });
+          const r = await api('board', workspaceId ? { workspaceId } : { sessionId });
           setData(r);
           setError('');
         } catch (e) { setError(e.message); }
-      }, [sessionId]);
+      }, [sessionId, workspaceId]);
 
       // pulse：服务端推的台账变更——原地刷数据，不重挂组件（滚动/展开态都保住）
       useEffect(() => { load(); }, [load, pulse]);
@@ -640,10 +641,10 @@ window.__ModuleLoader__.load({
       return wsStore;
     }
 
-    function loadWorkspace(sessionId) {
-      if (!sessionId) { wsPatch({ loading: false, error: '还没有打开的会话', data: null }); return; }
+    function loadWorkspace(sessionId, workspaceId) {
+      if (!sessionId && !workspaceId) { wsPatch({ loading: false, error: '还没有打开的会话', data: null }); return; }
       wsPatch({ loading: true, error: '' });
-      api('workspace', { sessionId })
+      api('workspace', workspaceId ? { workspaceId } : { sessionId })
         .then(result => wsPatch({ loading: false, data: result, error: '', loadedAt: Date.now() }))
         .catch(error => wsPatch({
           loading: false,
@@ -682,44 +683,45 @@ window.__ModuleLoader__.load({
       const sessionId = props && props.sessionId ? props.sessionId : '';
       const seq = props && Number.isFinite(props.seq) ? props.seq : NaN;
       const pulse = props && Number.isFinite(props.pulse) ? props.pulse : 0;
+      const workspaceId = props && props.workspaceId ? props.workspaceId : '';
+      const key = workspaceId || sessionId;   // 手动钉的车间优先于会话归属
       const store = useWsStore();
       const isLatest = useLatestTurn(sessionId, seq);
 
       const [refreshing, setRefreshing] = useState(false);
       const [consolidating, setConsolidating] = useState(false);
-      const [titleEdit, setTitleEdit] = useState(null);
       const noteTimer = useRef(null);
 
       const data = store.data;
 
       useEffect(() => {
-        if (!sessionId) return;
-        if (wsStore.sessionId !== sessionId) {
-          wsPatch({ sessionId, data: null, loadedAt: 0, error: '' });
-          loadWorkspace(sessionId);
+        if (!key) return;
+        if (wsStore.key !== key) {
+          wsPatch({ key, sessionId, data: null, loadedAt: 0, error: '' });
+          loadWorkspace(sessionId, workspaceId);
           return;
         }
-        if (!wsStore.data && !wsStore.loading) loadWorkspace(sessionId);
-      }, [sessionId]);
+        if (!wsStore.data && !wsStore.loading) loadWorkspace(sessionId, workspaceId);
+      }, [key]);
 
       // 台账变更推送（pulse）：工作区数据原地刷新
       useEffect(() => {
-        if (sessionId && wsStore.sessionId === sessionId) loadWorkspace(sessionId);
+        if (key && wsStore.key === key) loadWorkspace(sessionId, workspaceId);
       }, [pulse]);
 
       // 回扫/收纳在后台跑，轮询让进度和发卡自己浮上来
       useEffect(() => {
-        if (!store.open || !sessionId) return;
-        const timer = setInterval(() => loadWorkspace(sessionId), 15000);
+        if (!store.open || !key) return;
+        const timer = setInterval(() => loadWorkspace(sessionId, workspaceId), 15000);
         return () => clearInterval(timer);
-      }, [sessionId, store.open]);
+      }, [key, store.open]);
 
       const toggle = useCallback(() => {
         const next = !wsStore.open;
         wsPatch({ open: next });
         saveOpenPref(next);
-        if (next && (!wsStore.data || Date.now() - wsStore.loadedAt > 20000)) loadWorkspace(sessionId);
-      }, [sessionId]);
+        if (next && (!wsStore.data || Date.now() - wsStore.loadedAt > 20000)) loadWorkspace(sessionId, workspaceId);
+      }, [key]);
 
       const flashNote = useCallback((text, ms) => {
         wsPatch({ note: text });
@@ -747,21 +749,11 @@ window.__ModuleLoader__.load({
         api('workspace.summarize', { sessionId })
           .then(() => {
             flashNote('回扫开始了：没收过的轮次一轮一轮补，板上见', 8000);
-            loadWorkspace(sessionId);
+            loadWorkspace(sessionId, workspaceId);
           })
           .catch(error => flashNote('刷新失败：' + ((error && error.message) || ''), 8000))
           .finally(() => setRefreshing(false));
       }, [sessionId, flashNote]);
-
-      const saveTitle = useCallback(() => {
-        if (!titleEdit) return;
-        const what = String(titleEdit.value || '').trim();
-        setTitleEdit(null);
-        if (!what) return;
-        api('workspace.save', { sessionId, what })
-          .then(() => { loadWorkspace(sessionId); flashNote('标题已改'); })
-          .catch(error => flashNote('改标题失败：' + error.message));
-      }, [titleEdit, sessionId, flashNote]);
 
       if (!isLatest) return null;
       if (!store.open && !data) return null;
@@ -771,18 +763,9 @@ window.__ModuleLoader__.load({
         h('div', { className: 'skw-box' },
           h('div', { className: 'skw-box-bar' },
             h('span', { className: 'skw-label' }, '工作区 · '),
-            titleEdit ? h('input', {
-              autoFocus: true, value: titleEdit.value,
-              style: { font: 'inherit', fontSize: '12px', border: '1px solid var(--dsw-alias-brand-primary,#2563eb)', borderRadius: '5px', padding: '1px 6px', width: '220px', outline: 'none' },
-              onChange: e => setTitleEdit({ value: e.target.value }),
-              onBlur: saveTitle,
-              onKeyDown: e => { if (e.key === 'Enter') e.currentTarget.blur(); if (e.key === 'Escape') setTitleEdit(null); }
-            }) : h('span', {
-              className: 'skw-label',
-              style: { cursor: 'text', fontWeight: 600 },
-              title: '门面：点一下改这个工作区的名字',
-              onClick: () => data && data.workspace ? setTitleEdit({ value: data.workspace.title || '' }) : null
-            }, data && data.workspace && data.workspace.title ? data.workspace.title : '（未命名）'),
+            // 显示名源头化：proj 显项目目录真名，sess 显会话名——只读，不编辑
+            h('span', { className: 'skw-label', style: { fontWeight: 600 } },
+              data && data.workspace && (data.workspace.name || data.workspace.title) || '（未命名）'),
             h('button', {
               className: 'skw-icon',
               disabled: refreshing,
@@ -809,7 +792,7 @@ window.__ModuleLoader__.load({
               'aria-label': store.open ? '关' : '开'
             }, h('span', { className: 'knob' }))
           ),
-          store.open ? h('div', { className: 'skw-body' }, h(Panel, { sessionId, pulse })) : null
+          store.open ? h('div', { className: 'skw-body' }, h(Panel, { sessionId, workspaceId, pulse })) : null
         )
       );
     }
