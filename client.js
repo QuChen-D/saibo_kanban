@@ -371,77 +371,74 @@ window.__ModuleLoader__.load({
         return [...set].sort();
       }, [items]);
 
+      const STATE_LABEL = { note: '记', task: '任务', done: '毕', shelved: '搁', blocked: '卡', rule: '戒' };
+      const openCard = id => api('get', { id }).then(d => setDetail(d)).catch(e => setError(e.message));
       const drawer = detail ? h('div', { className: 'sk-drawer' },
         h('div', { className: 'sk-drawer-head' },
-          h('span', { style: { fontWeight: 600, flex: 1 } }, '条目详情'),
+          h('span', { style: { fontWeight: 600, flex: 1 } }, detail.item.title),
           h('button', { className: 'sk-btn', onClick: () => setDetail(null) }, '关闭')
         ),
         h('div', { className: 'sk-drawer-body' },
-          h('div', { className: 'sk-field' }, h('label', null, '标题'),
-            h('input', {
-              key: detail.item.id + ':' + detail.item.rev,
-              defaultValue: detail.item.title,
-              onBlur: e => {
-                const v = e.target.value.trim();
-                if (v && v !== detail.item.title) update(detail.item.id, detail.item.rev, { title: v });
-              }
-            })),
+          // 当下：卡面 = 折叠/签名产物，只读——写它也活不过下次归拢
           h('div', { className: 'sk-field' },
-            h('div', { style: { display: 'flex', alignItems: 'center', gap: 8 } },
-              h('label', { style: { flex: 1 } }, '内容'),
-              h('button', {
-                className: 'sk-btn',
-                onClick: () => setBodyEditing(value => !value)
-              }, bodyEditing ? '完成' : '编辑正文')),
-            bodyEditing
-              ? h('textarea', {
-                key: detail.item.id + ':' + detail.item.rev + ':body',
-                rows: 4,
-                defaultValue: detail.item.body || '',
-                onBlur: e => {
-                  const value = e.target.value.trim();
-                  if (value !== (detail.item.body || '')) update(detail.item.id, detail.item.rev, { body: value });
-                }
-              })
-              : h('div', {
-                className: 'sk-body-text',
-                onClick: () => setBodyEditing(true)
-              }, detail.item.body || '（空，点一下写点东西）')),
-          detail.item.source && detail.item.source.ref ? h('div', { className: 'sk-field' },
-            h('label', null, '挂在事目上'),
-            h('div', { style: { fontSize: 12.5, color: 'var(--dsw-alias-label-secondary,#6b7280)' } }, detail.item.source.ref)
-          ) : null,
-          detail.fold ? h('div', { className: 'sk-field' },
-            h('label', null, '折叠（' + (detail.fold.status || '') + '）'),
-            detail.fold.task
-              ? h('div', { className: 'sk-body-text' }, '任务：' + detail.fold.task)
-              : null,
-            detail.fold.openTasks && detail.fold.openTasks.length > 1
-              ? h('div', { style: { marginTop: 4, fontSize: 12, color: 'var(--dsw-alias-label-secondary,#6b7280)' } },
-                '未结任务 ' + detail.fold.openTasks.length + ' 条')
-              : null
-          ) : null,
+            h('label', null, '当下'),
+            h('div', { className: 'sk-body-text' },
+              (STATUSES.find(s => s.id === detail.item.status) || {}).label || detail.item.status,
+              detail.item.scope ? ' · ' + detail.item.scope : ''),
+            detail.item.body ? h('div', { className: 'sk-body-text' }, detail.item.body) : null,
+            detail.item.source && detail.item.source.ref
+              ? h('div', { style: { fontSize: 12, color: 'var(--dsw-alias-label-secondary,#6b7280)' } },
+                '挂在事目 ' + detail.item.source.ref)
+              : null),
+          // 纪事本末：整本流水按 seq 排——前文不截断，卡是最后一页
           detail.ledger && detail.ledger.length ? h('div', { className: 'sk-field' },
-            h('label', null, '前文（贴士流水，按 seq）'),
-            h('div', { style: { fontSize: 12, color: 'var(--dsw-alias-label-secondary,#6b7280)' } },
-              detail.ledger.map((tip, i) => h('div', { key: tip.id || i },
-                '· [' + (tip.state || 'note') + '] ' + (tip.title || tip.content))))
+            h('label', null, '纪事本末（' + detail.ledger.length + ' 段流水）'),
+            h('div', null, detail.ledger.map((tip, i) => h('div', {
+              key: tip.id || i,
+              style: { margin: '0 0 8px', paddingLeft: 8, borderLeft: '2px solid var(--dsw-alias-border-l1,#e6e7eb)' }
+            },
+              h('div', { style: { fontSize: 12, color: 'var(--dsw-alias-label-secondary,#6b7280)' } },
+                '[' + (STATE_LABEL[tip.state] || tip.state || '记') + '] '
+                + String(tip.time || '').slice(5, 16).replace('T', ' ')
+                + ' · ' + (tip.title || '')),
+              tip.content && tip.content !== tip.title
+                ? h('div', { className: 'sk-body-text', style: { fontSize: 12.5 } }, tip.content)
+                : null)))
           ) : null,
+          // 卡链：同一篇故事的上下页
+          detail.chain && (detail.chain.prev || detail.chain.next) ? h('div', { className: 'sk-field' },
+            h('label', null, '卡链'),
+            h('div', { style: { display: 'flex', gap: 10, fontSize: 12.5 } },
+              detail.chain.prev ? h('a', {
+                style: { cursor: 'pointer' },
+                onClick: () => openCard(detail.chain.prev.id)
+              }, '← 前任：' + detail.chain.prev.title) : null,
+              detail.chain.next ? h('a', {
+                style: { cursor: 'pointer' },
+                onClick: () => openCard(detail.chain.next.id)
+              }, '后任：' + detail.chain.next.title + ' →') : null)
+          ) : null,
+          // 发卡官待签案情：人看得见判官在判什么
+          detail.pendingJudge ? h('div', { className: 'sk-field' },
+            h('label', null, '发卡官案情（待签）'),
+            h('div', { className: 'sk-body-text', style: { fontSize: 12.5 } },
+              detail.pendingJudge.verdicts
+                ? '撞中判词：' + detail.pendingJudge.verdicts
+                : '机械态 ' + (detail.pendingJudge.mechStatus || '') + '，待签名'),
+          ) : null,
+          // 人手动作：挪状态（含完结回盒）——改卡面的名/体/归属不在这，那是流水的活
           h('div', { style: { display: 'flex', gap: 8, flexWrap: 'wrap' } },
             h('select', {
               className: 'sk-sel', value: detail.item.status,
               onChange: e => setStatus(detail.item, e.target.value)
             }, STATUSES.map(s => h('option', { key: s.id, value: s.id },
               s.id === 'done' ? '已完成（回盒出板）' : s.label))),
-            h('select', {
-              className: 'sk-sel', value: detail.item.kind,
-              onChange: e => update(detail.item.id, detail.item.rev, { kind: e.target.value })
-            }, KINDS.map(k => h('option', { key: k.id, value: k.id }, k.label))),
-            h('select', {
-              className: 'sk-sel', value: detail.item.scope || '',
-              onChange: e => update(detail.item.id, detail.item.rev, { scope: e.target.value })
-            }, h('option', { value: '' }, '未定'), scopeOptions.map(s => h('option', { key: s, value: s }, s)))
-          ),
+            !(detail.item.source && detail.item.source.ref)
+              ? h('select', {
+                className: 'sk-sel', value: detail.item.kind,
+                onChange: e => update(detail.item.id, detail.item.rev, { kind: e.target.value })
+              }, KINDS.map(k => h('option', { key: k.id, value: k.id }, k.label)))
+              : null),
           h('div', { className: 'sk-hist' },
             h('h4', null, '修订历史（点“回滚”回到那一版）'),
             detail.history.slice().reverse().map(ev => h('div', { key: ev.rev, className: 'sk-h' },
@@ -458,8 +455,10 @@ window.__ModuleLoader__.load({
               }, '回滚')
             ))
           ),
-          h('div', { style: { display: 'flex', justifyContent: 'flex-end', paddingTop: 10, borderTop: '1px solid var(--dsw-alias-border-l1,#e6e7eb)' } },
-            h('button', { className: 'sk-btn danger', onClick: () => setDel(detail.item) }, '删除这条'))
+          !(detail.item.source && detail.item.source.ref)
+            ? h('div', { style: { display: 'flex', justifyContent: 'flex-end', paddingTop: 10, borderTop: '1px solid var(--dsw-alias-border-l1,#e6e7eb)' } },
+              h('button', { className: 'sk-btn danger', onClick: () => setDel(detail.item) }, '删除这条'))
+            : null
         )
       ) : null;
 

@@ -127,18 +127,32 @@ export async function dispatch(ctx, store, settings, turnState, method, args) {
     case 'get': {
       const item = store.get(args.id);
       const out = { item: publicItem(item), history: store.history(args.id) };
-      // 点卡看前文：挂在事目上的卡，把它那条线的贴士台账和折叠产物带上
+      // 点卡看前文：挂在事目上的卡，把它那条线的贴士台账和折叠产物带上——
+      // 纪事本末要整本：前文不截断，流水多长书就多长
       const ref = item && item.source && item.source.ref;
       const parts = String(ref || '').split('/');
       if (parts.length === 2 && parts[0] && parts[1]) {
         const ledger = ledgerOfMatter(store, parts[0], parts[1]);
         out.fold = foldMatter(ledger);
-        out.ledger = ledger.slice(-30).map(tip => ({
+        out.ledger = ledger.map(tip => ({
           id: tip.id, state: tip.state || 'note',
           title: tip.title || '', content: tip.content || tip.text || '',
           seq: tip.source && tip.source.seqLo, time: tip.time
         }));
+        // 发卡官案情：这张卡有待签的就摆在详情里，人看得见判官在判什么
+        const pj = readJudges(store.dataDir)[ref];
+        if (pj) out.pendingJudge = pj;
       }
+      // 卡链：前任页 ←→ 后任页——同一篇纪事本末的上下页
+      const safeGet = id => { try { return publicItem(store.get(id)); } catch { return null; } };
+      const prevId = item.source && item.source.prev ? item.source.prev : '';
+      let nextId = item.supersededBy || '';
+      if (!nextId) {
+        const succ = [...store.items.values()].find(i =>
+          i.source && i.source.prev === item.id && !i.supersededBy);
+        if (succ) nextId = succ.id;
+      }
+      out.chain = { prev: prevId ? safeGet(prevId) : null, next: nextId ? safeGet(nextId) : null };
       return out;
     }
     case 'create': {

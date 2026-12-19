@@ -233,7 +233,7 @@ async function callTool(name, args) {
       if (parts.length === 2 && parts[0] && parts[1]) {
         const ledger = ledgerOfMatter(store, parts[0], parts[1]);
         out.fold = foldMatter(ledger);
-        out.ledger = ledger.slice(-30).map(tip => ({
+        out.ledger = ledger.map(tip => ({
           id: tip.id, state: tip.state || 'note',
           title: tip.title || '', content: tip.content || tip.text || '',
           seq: tip.source && tip.source.seqLo
