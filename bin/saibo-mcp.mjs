@@ -188,7 +188,7 @@ const TOOLS = [
       cardRef: { type: 'string', description: 'pendingJudges 的键（workspaceId/matterId）' },
       cardId: { type: 'string', description: '或直接给卡 id' },
       name: { type: 'string', description: '卡名：这整件事的名（名词短语）；机械名仍合适就传机械名' },
-      status: { type: 'string', description: '卡态：todo|in_progress|in_review|blocked|backlog；拿不准传机械态；绝不传 done' },
+      status: { type: 'string', description: '卡态：todo|in_progress|in_review|blocked|backlog|done；拿不准传机械态；done 只在可交付物真做完时签，签错人回滚' },
       warn: { type: 'string', description: '鉴注：撞中判词才判——是不是重蹈覆辙一句话；没撞中/不重复就传空' }
     } }
   }

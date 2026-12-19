@@ -952,7 +952,25 @@ function foldedMatters(store, workspaceId) {
   return out;
 }
 
-/** 排队区候选：折叠出有活/待评审/受阻、且还没活卡的目。 */
+/** 签名完结过的目：最近一条「完结回盒」修订比最新贴士还新 → 已收工，别再发。 */
+function closedBySignature(store, workspaceId, matterId, ledger) {
+  const ref = workspaceId + '/' + matterId;
+  let closedAt = '';
+  for (const item of store.items.values()) {
+    if (item.source && item.source.ref === ref && item.archived) {
+      // records 重放后的 item.updatedAt 就是最后修订时间；完结卡的最后修订即回盒那条
+      const hist = store.history(item.id);
+      const close = hist.filter(h => /回盒|完结/.test(h.note || '')).pop();
+      if (close) closedAt = String(close.time || '');
+    }
+  }
+  if (!closedAt) return false;
+  const lastTip = ledger && ledger.length ? String(ledger[ledger.length - 1].time || '') : '';
+  // 回盒之后没来新料 → 收工态成立；新料进来了 → 复活，让回板
+  return closedAt >= lastTip;
+}
+
+/** 排队区候选：折叠出有活/待评审/受阻、且还没活卡、且没被签名完结的目。 */
 function queueCandidates(store, workspaceId, folded) {
   const list = folded || foldedMatters(store, workspaceId);
   const out = [];
@@ -961,6 +979,7 @@ function queueCandidates(store, workspaceId, folded) {
       || (f.fold.task && f.fold.status !== 'backlog');
     if (!queueable) continue;
     if (liveCardFor(store, workspaceId, f.matter.id)) continue;
+    if (closedBySignature(store, workspaceId, f.matter.id, f.ledger)) continue;
     out.push(f);
   }
   return out;
@@ -1049,14 +1068,14 @@ function precedentScan(store, candidate) {
 
 // ---------- 发卡官：模型在一目尺寸上看料，签卡名/卡态/鉴注 ----------
 
-const CARD_SIGN_STATUSES = new Set(['todo', 'in_progress', 'in_review', 'blocked', 'backlog']);
+const CARD_SIGN_STATUSES = new Set(['todo', 'in_progress', 'in_review', 'blocked', 'backlog', 'done']);
 
 const CARD_SIGN_PROMPT = `You are signing a kanban card for one work matter.
 You get the matter's mechanically folded draft plus its recent un-carded ledger entries.
 Produce exactly three lines:
 
 NAME: the matter's name — a noun phrase naming the WHOLE affair (the saga), not the latest entry's label. Keep the mechanical name if it still fits.
-STATUS: one of todo | in_progress | in_review | blocked | backlog — the matter's real state judged from the ledger's flow. Keep the mechanical status when unsure. Never "done": closing is a human act.
+STATUS: one of todo | in_progress | in_review | blocked | backlog | done — the matter's real state judged from the ledger's flow. Keep the mechanical status when unsure. Sign "done" only when a deliverable is verifiably finished in the ledger; a wrong call is rolled back by a human rev, so do not leave it undone out of caution.
 WARN: only when PAST VERDICTS are listed — one line saying whether the new work repeats a rejected path (cite which verdict). Write CLEAR if it does not repeat. Omit this line entirely when no verdicts were given.`;
 
 function parseCardSign(text) {
@@ -1071,7 +1090,7 @@ function parseCardSign(text) {
   };
 }
 
-/** 签名落卡：名/态补写，鉴注区整段按判词重写。status 不碰 done——判三在人。 */
+/** 签名落卡：名/态补写，鉴注区整段按判词重写。done 也放行——签完结就归档回盒。 */
 function applySignature(store, ref, sig, byNote) {
   const item = [...store.items.values()].find(i => {
     const r = i && i.source && i.source.ref;
@@ -1080,12 +1099,18 @@ function applySignature(store, ref, sig, byNote) {
   if (!item) return { ok: false, error: `卡没找到（${ref}）` };
   const patch = {};
   if (sig.name && item.title !== sig.name) patch.title = sig.name;
-  if (sig.status && sig.status !== 'done' && item.status !== sig.status) patch.status = sig.status;
+  if (sig.status && item.status !== sig.status) patch.status = sig.status;
   let body = String(item.body || '').replace(/\n*⚠ 鉴注：[^\n]*/g, '').trimEnd();
   if (sig.warn) body += LF + LF + '⚠ 鉴注：' + sig.warn;
   if (body !== item.body) patch.body = body;
   if (Object.keys(patch).length) {
     store.update(item.id, patch, { expectedRev: item.rev, by: 'ai', note: byNote || '签名' });
+  }
+  // 签完结 = 回盒：归档出板占计数，工位空出当场推归拢
+  if (sig.status === 'done' && !item.archived) {
+    try { store.archive(item.id, { by: 'ai', note: '签名完结回盒' }); } catch { /* 已归档 */ }
+    const wsId = laneOfRef(item.source && item.source.ref);
+    if (wsId) reconcileLane(store, wsId, null, null);
   }
   return { ok: true, item: publicItem(store.get(item.id)) };
 }

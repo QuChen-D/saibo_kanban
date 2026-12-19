@@ -23,14 +23,14 @@ export const STATUSES = [
 
 const STATUS_IDS = new Set(STATUSES.map(s => s.id));
 
-/** 允许的状态流转。done 只允许人写；AI 在 tools 层被额外拦住。 */
+/** 允许的状态流转。签名也可判 done——判错靠修订回滚接（判三在人=人能拨回来）。 */
 export const TRANSITIONS = {
-  backlog: ['todo', 'in_progress', 'blocked'],
-  todo: ['backlog', 'in_progress', 'blocked'],
-  in_progress: ['todo', 'in_review', 'blocked'],
+  backlog: ['todo', 'in_progress', 'blocked', 'done'],
+  todo: ['backlog', 'in_progress', 'blocked', 'done'],
+  in_progress: ['todo', 'in_review', 'blocked', 'done'],
   in_review: ['in_progress', 'blocked', 'done'],
   done: ['in_progress'],
-  blocked: ['backlog', 'todo', 'in_progress']
+  blocked: ['backlog', 'todo', 'in_progress', 'done']
 };
 
 export class BoardError extends Error {
