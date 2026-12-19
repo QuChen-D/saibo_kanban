@@ -183,11 +183,13 @@ const TOOLS = [
   },
   {
     name: 'judge',
-    description: '回判词：卡上板撞了殷鉴、案情递到你这了（record_turn/board_view 响应里的 pendingJudges）。你判完把 warn 递回来——鉴注补写进卡体，判三在人。',
+    description: '回签名：发卡官案情递到你这了（record_turn/board_view 响应的 pendingJudges，含未进卡贴士段+机械草稿+撞中判词）。你按一目尺寸签三样：卡名（整件事的名，不是末贴的名）、卡态（语境判）、鉴注（撞中才判）。签完递回来——判三在人。',
     inputSchema: { type: 'object', properties: {
       cardRef: { type: 'string', description: 'pendingJudges 的键（workspaceId/matterId）' },
       cardId: { type: 'string', description: '或直接给卡 id' },
-      warn: { type: 'string', description: '你的判词：这张新卡是不是重蹈覆辙，一句话提醒；判 CLEAR 就传空' }
+      name: { type: 'string', description: '卡名：这整件事的名（名词短语）；机械名仍合适就传机械名' },
+      status: { type: 'string', description: '卡态：todo|in_progress|in_review|blocked|backlog；拿不准传机械态；绝不传 done' },
+      warn: { type: 'string', description: '鉴注：撞中判词才判——是不是重蹈覆辙一句话；没撞中/不重复就传空' }
     } }
   }
 ];
@@ -282,7 +284,10 @@ async function callTool(name, args) {
       return out;
     }
     case 'judge': {
-      const out = applyJudgment(store, { cardRef: args.cardRef, cardId: args.cardId, warn: args.warn });
+      const out = applyJudgment(store, {
+        cardRef: args.cardRef, cardId: args.cardId,
+        name: args.name, status: args.status, warn: args.warn
+      });
       notifyBoard();
       return out;
     }

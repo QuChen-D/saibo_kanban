@@ -16,7 +16,7 @@ import {
 } from './lib/workspaces.js';
 import { fingerprintOf, fingerprintHintOf, fingerprintOfText, fingerprintHintOfText } from './lib/fingerprint.js';
 import {
-  TIP_PROMPT, PRECEDENT_PROMPT, appendTip, estimateTokens, isFragmentLine, parseTips,
+  TIP_PROMPT, appendTip, estimateTokens, isFragmentLine, parseTips,
   readTips, retagTips, tipsOfWorkspace
 } from './lib/tips.js';
 import {
@@ -1013,15 +1013,13 @@ function precedentPool(store) {
 const PRECEDENT_THRESHOLD = 1.5;
 
 /**
- * 撞库：拿卡的标题+任务检索鉴库，命中不低→判官。
- * judge 三态（入口一次装配，这里只管用）：
- *   function → api 型，{system,user}→{text} 同步判
- *   'host'   → 宿主型（Devin agent）：案情落 pending-judges，宿主判了补写
- *   null     → 缺岗：挂原判词，不解读但提醒还在
+ * 撞库（纯检索，无模型）：拿卡的标题+任务检索鉴库。
+ * 返回 {stub: 原判词提示, verdicts: 命中判词列表} 或 null——
+ * 怎么判交给发卡官那次调用，这步只负责「撞没撞上」。
  */
-async function precedentCheck(store, candidate, judge, cardRef) {
+function precedentScan(store, candidate) {
   const pool = precedentPool(store);
-  if (!pool.length) return '';
+  if (!pool.length) return null;
   const items = new Map();
   for (const tip of pool) {
     items.set(tip.id, {
@@ -1039,34 +1037,90 @@ async function precedentCheck(store, candidate, judge, cardRef) {
   // 鉴库里每条都是警报，没有「泛词」这回事——minIdf 归零，不然小库永远撞不中
   const hits = searchIndex(index, items, [{ text: query, weight: 1 }],
     { limit: 3, threshold: PRECEDENT_THRESHOLD, minIdf: 0 });
-  if (!hits.length) return '';
+  if (!hits.length) return null;
   const verdicts = hits.map(hit => '- ' + (hit.item.title || '') + ': '
     + String(hit.item.body || '').slice(0, 200)).join(LF);
+  const top = hits[0].item;
+  return {
+    verdicts,
+    stub: '（待判：先看原判词）' + (top.title || '') + '：' + String(top.body || '').slice(0, 200)
+  };
+}
+
+// ---------- 发卡官：模型在一目尺寸上看料，签卡名/卡态/鉴注 ----------
+
+const CARD_SIGN_STATUSES = new Set(['todo', 'in_progress', 'in_review', 'blocked', 'backlog']);
+
+const CARD_SIGN_PROMPT = `You are signing a kanban card for one work matter.
+You get the matter's mechanically folded draft plus its recent un-carded ledger entries.
+Produce exactly three lines:
+
+NAME: the matter's name — a noun phrase naming the WHOLE affair (the saga), not the latest entry's label. Keep the mechanical name if it still fits.
+STATUS: one of todo | in_progress | in_review | blocked | backlog — the matter's real state judged from the ledger's flow. Keep the mechanical status when unsure. Never "done": closing is a human act.
+WARN: only when PAST VERDICTS are listed — one line saying whether the new work repeats a rejected path (cite which verdict). Write CLEAR if it does not repeat. Omit this line entirely when no verdicts were given.`;
+
+function parseCardSign(text) {
+  const s = String(text || '');
+  const pick = re => { const m = s.match(re); return m ? m[1].trim() : ''; };
+  const status = pick(/^\s*STATUS\s*:\s*(\S+)/im).toLowerCase();
+  const warn = pick(/^\s*WARN\s*:\s*(.+)$/im);
+  return {
+    name: pick(/^\s*NAME\s*:\s*(.+)$/im),
+    status: CARD_SIGN_STATUSES.has(status) ? status : '',
+    warn: /^clear$/i.test(warn) ? '' : warn
+  };
+}
+
+/** 签名落卡：名/态补写，鉴注区整段按判词重写。status 不碰 done——判三在人。 */
+function applySignature(store, ref, sig, byNote) {
+  const item = [...store.items.values()].find(i => {
+    const r = i && i.source && i.source.ref;
+    return r === ref && !i.archived;
+  });
+  if (!item) return { ok: false, error: `卡没找到（${ref}）` };
+  const patch = {};
+  if (sig.name && item.title !== sig.name) patch.title = sig.name;
+  if (sig.status && sig.status !== 'done' && item.status !== sig.status) patch.status = sig.status;
+  let body = String(item.body || '').replace(/\n*⚠ 鉴注：[^\n]*/g, '').trimEnd();
+  if (sig.warn) body += LF + LF + '⚠ 鉴注：' + sig.warn;
+  if (body !== item.body) patch.body = body;
+  if (Object.keys(patch).length) {
+    store.update(item.id, patch, { expectedRev: item.rev, by: 'ai', note: byNote || '签名' });
+  }
+  return { ok: true, item: publicItem(store.get(item.id)) };
+}
+
+/**
+ * 发卡官一调三出：api 型（function）同步签；host 型（'host'）案情落
+ * pending-judges 等宿主回签；缺岗（null）机械草稿就是终值。
+ */
+async function signCard(store, workspaceId, f, judge, pre) {
+  const ref = workspaceId + '/' + f.matter.id;
+  const fresh = (f.ledger || []).slice(-10)
+    .map(tip => (tip.state || 'note').toUpperCase() + ' | ' + (tip.title || '')
+      + ' | ' + String(tip.content || tip.text || '').slice(0, 160)).join(LF);
+  const mechTitle = String(f.fold.cardTitle || f.matter.title || '');
   if (judge === 'host') {
-    // 案情递宿主（Devin agent 就是判官）：落盘 + 卡上标待判，
-    // agent 在 record_turn/board_view 的 pendingJudges 里领案情、saibo.judge 回判
-    appendJudge(store.dataDir, cardRef || '', {
-      workspaceId: candidate.matter.workspaceId || '',
-      cardTitle: String(candidate.fold.cardTitle || candidate.matter.title || ''),
-      query, verdicts
+    appendJudge(store.dataDir, ref, {
+      workspaceId, matterId: f.matter.id, cardTitle: mechTitle,
+      mechStatus: f.fold.status, task: String(f.fold.task || ''),
+      freshTips: fresh, verdicts: pre ? pre.verdicts : ''
     });
-    return '（待判：案情已递宿主，判词回来前先看原判词）' + (hits[0].item.title || '') + '：'
-      + String(hits[0].item.body || '').slice(0, 200);
+    return;
   }
-  if (typeof judge !== 'function') {
-    const top = hits[0].item;
-    return '（未判，原判词）' + (top.title || '') + '：'
-      + String(top.body || '').slice(0, 200);
-  }
+  if (typeof judge !== 'function') return;
   try {
     const out = await judge({
-      system: PRECEDENT_PROMPT,
-      user: 'NEW ITEM:\n' + query + '\n\nPAST VERDICTS:\n' + verdicts
+      system: CARD_SIGN_PROMPT,
+      user: 'MATTER: ' + f.matter.title
+        + '\nMECH NAME: ' + mechTitle
+        + '\nMECH STATUS: ' + f.fold.status
+        + '\nMECH TASK: ' + (f.fold.task || '(none)')
+        + '\n\nRECENT LEDGER:\n' + fresh
+        + '\n\nPAST VERDICTS:\n' + (pre ? pre.verdicts : '(none)')
     });
-    const line = String(out && out.text || '').trim().split(LF)[0] || '';
-    if (/^warn\s*:/i.test(line)) return line.replace(/^warn\s*:\s*/i, '').trim();
-  } catch { /* 判官不在岗就放行 */ }
-  return '';
+    applySignature(store, ref, parseCardSign(out && out.text), '签名（api）');
+  } catch { /* 签不上就留机械草稿 */ }
 }
 
 /**
@@ -1079,20 +1133,21 @@ async function pullQueue(store, workspaceId, result, judge) {
     if (slots <= 0) return;
     for (const c of rankQueue(store, workspaceId, queueCandidates(store, workspaceId))) {
       if (slots <= 0) break;
-      const ref = workspaceId + '/' + c.matter.id;
-      const warn = await precedentCheck(store, c, judge, ref);
+      const pre = precedentScan(store, c);
       const last = c.ledger && c.ledger.length ? c.ledger[c.ledger.length - 1] : null;
       const body = String(c.fold.task || (last && (last.content || last.text)) || '').slice(0, 1800)
-        + (warn ? LF + LF + '⚠ 鉴注：' + warn : '');
+        + (pre ? LF + LF + '⚠ 鉴注：' + pre.stub : '');
       store.record({
         title: c.fold.cardTitle || c.matter.title, kind: 'task',
         status: c.fold.status === 'backlog' ? 'backlog' : c.fold.status,
         scope: c.matter.title,
         body,
         source: { type: 'matter', ref: workspaceId + '/' + c.matter.id }
-      }, { by: 'ai', note: warn ? '拉动补位（带鉴注）' : '拉动补位' });
+      }, { by: 'ai', note: pre ? '拉动补位（带鉴注）' : '拉动补位' });
       if (result && result.cards) result.cards.issued += 1;
-      if (result && warn) result.precedents = (result.precedents || 0) + 1;
+      if (result && pre) result.precedents = (result.precedents || 0) + 1;
+      // 发卡官：一调三出（名/态/鉴注）——host 递案情，api 当场签
+      await signCard(store, workspaceId, c, judge, pre);
       slots -= 1;
     }
   } catch { /* 补位失败不拖垮收纳——下次再补 */ }
@@ -1109,7 +1164,12 @@ export function reconcileLane(store, workspaceId, result, judge) {
   const next = prev.then(async () => {
     const folded = foldedMatters(store, workspaceId);
     if (result) result.folded = folded.length;
-    for (const f of folded) issueCard(store, workspaceId, f.matter, f.fold, result);
+    for (const f of folded) {
+      // 活卡被草稿改动 → 同案递发卡官精修（跟新发卡同一条路）
+      if (issueCard(store, workspaceId, f.matter, f.fold, result)) {
+        await signCard(store, workspaceId, f, judge, precedentScan(store, f));
+      }
+    }
     await pullQueue(store, workspaceId, result, judge);
   }).catch(() => { /* 归拢失败不拖垮上游——台账在，下回事件再修 */ });
   laneReconcile.set(workspaceId, next);
@@ -1117,25 +1177,20 @@ export function reconcileLane(store, workspaceId, result, judge) {
 }
 
 /**
- * 宿主判词回写：agent 领走案情（pending-judges.json）判完递 warn 回来——
- * 按 ref 找卡，卡体里的「待判」鉴注换成真判词，案情清档。判三在人不变。
+ * 宿主签名回写：agent 领走案情（pending-judges.json）签完递 {name,status,warn}
+ * 回来——名/态/鉴注一并补写进卡，案情清档。status 不碰 done，判三在人。
  */
-export function applyJudgment(store, { cardRef, cardId, warn }) {
+export function applyJudgment(store, { cardRef, cardId, warn, name, status }) {
   const judges = readJudges(store.dataDir);
   const ref = cardRef || Object.keys(judges).find(k => k === cardId) || cardId;
   if (!ref) return { ok: false, error: '缺 cardRef/cardId' };
-  const item = [...store.items.values()].find(i => {
-    const r = i && i.source && i.source.ref;
-    return r === ref && !i.archived;
-  });
-  if (!item) return { ok: false, error: `卡没找到（${ref}）` };
-  const verdict = String(warn || '').trim();
-  const body = String(item.body || '').replace(/⚠ 鉴注：（待判[^\n]*/g, '').trimEnd();
-  store.update(item.id, {
-    body: verdict ? body + LF + LF + '⚠ 鉴注：' + verdict : body
-  }, { expectedRev: item.rev, by: 'ai', note: '宿主判词' });
-  clearJudge(store.dataDir, ref);
-  return { ok: true, item: publicItem(store.get(item.id)) };
+  const out = applySignature(store, ref, {
+    name: String(name || '').trim(),
+    status: String(status || '').trim(),
+    warn: String(warn || '').trim()
+  }, '签名（host）');
+  if (out.ok) clearJudge(store.dataDir, ref);
+  return out;
 }
 
 /** 待判案情（页面/工具响应透给宿主看）。 */
@@ -1161,7 +1216,7 @@ function issueCard(store, workspaceId, matter, fold, result) {
       const queueable = fold.status === 'in_review' || fold.status === 'blocked'
         || (fold.task && fold.status !== 'backlog');
       if (queueable) result.cards.queued += 1;
-      return;
+      return false;
     }
     const patch = {};
     const title = fold.cardTitle || matter.title;
@@ -1179,8 +1234,10 @@ function issueCard(store, workspaceId, matter, fold, result) {
     if (Object.keys(patch).length) {
       store.update(live.id, patch, { expectedRev: live.rev, by: 'ai', note: '跟随折叠' });
       result.cards.revised += 1;
+      return true;
     }
   } catch { /* 发卡失败不拖垮收纳——台账在，下回再补 */ }
+  return false;
 }
 
 /**

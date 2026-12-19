@@ -118,7 +118,7 @@ async function harvestLastTurn(sid) {
     await Promise.resolve(autoConsolidate(fakeCtx, store, {}, sid)).catch(() => null);
     const pj = pendingJudges(store, ws.id);
     const pjNote = Object.keys(pj).length
-      ? `另有 ${Object.keys(pj).length} 张卡撞了殷鉴待判——案情在 record_turn/board_view 响应的 pendingJudges 里，判了调 saibo.judge。`
+      ? `另有 ${Object.keys(pj).length} 张卡待签名——案情在 record_turn/board_view 响应的 pendingJudges 里（未进卡贴士段+机械草稿+撞中判词），签完调 saibo.judge 递 {name,status,warn}。`
       : '';
     inject(`saibo 已自动收账上一轮（${tips.length} 贴，车间 ${ws.id}）——无需再调 saibo.record_turn。${pjNote}`);
   } catch { /* 收账失败下轮再说，不挡用户 */ }
