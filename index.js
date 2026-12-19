@@ -1162,13 +1162,26 @@ async function pullQueue(store, workspaceId, result, judge) {
       const last = c.ledger && c.ledger.length ? c.ledger[c.ledger.length - 1] : null;
       const body = String(c.fold.task || (last && (last.content || last.text)) || '').slice(0, 1800)
         + (pre ? LF + LF + '⚠ 鉴注：' + pre.stub : '');
-      store.record({
+      const fields = {
         title: c.fold.cardTitle || c.matter.title, kind: 'task',
         status: c.fold.status === 'backlog' ? 'backlog' : c.fold.status,
         scope: c.matter.title,
         body,
         source: { type: 'matter', ref: workspaceId + '/' + c.matter.id }
-      }, { by: 'ai', note: pre ? '拉动补位（带鉴注）' : '拉动补位' });
+      };
+      // 接回原链尾：同一篇纪事本末，卡是它的页。前任是活卡 → supersede 硬链；
+      // 前任已回盒（归档体不许再取代）→ 新卡 source.prev 软链指回去
+      const ref = workspaceId + '/' + c.matter.id;
+      const prev = [...store.items.values()]
+        .filter(i => i.source && i.source.ref === ref && !i.supersededBy)
+        .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))[0];
+      const note = pre ? '拉动补位（带鉴注）' : '拉动补位';
+      if (prev && !prev.archived) {
+        store.supersede(prev.id, fields, { by: 'ai', note, expectedRev: prev.rev });
+      } else {
+        if (prev) fields.source.prev = prev.id;
+        store.record(fields, { by: 'ai', note });
+      }
       if (result && result.cards) result.cards.issued += 1;
       if (result && pre) result.precedents = (result.precedents || 0) + 1;
       // 发卡官：一调三出（名/态/鉴注）——host 递案情，api 当场签
