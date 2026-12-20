@@ -14,6 +14,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { sessionProject, activeSession } from '../lib/host-session.mjs';
+import { scopeKeyFor } from '../lib/scope.mjs';
 import { devinBoardOpen } from '../lib/devin-open.mjs';
 import { ensureServer } from '../lib/ensure-server.mjs';
 import { lastTurn } from '../lib/devin-turn.mjs';
@@ -128,14 +129,15 @@ await harvestLastTurn(sessionId);
 const hit = await ensureServer({ dataDir, spawnPath: path.join(here, 'serve.mjs') });
 if (!hit) process.exit(0);
 
-// 观看桶键跟 openSse 同式：sessionProject(sid) || sid——同一项目共一桶
-const proj = sessionProject(sessionId) || sessionId;
-if ((hit.ping.viewers || {})[proj] > 0) process.exit(0);
+// 观看桶 = 章：这个项目发消息就问「project:dir 这桶有没有人看」
+const proj = sessionProject(sessionId) || '';
+const scope = proj ? `project:${proj}` : `session:${sessionId}`;
+if ((hit.ping.viewers || {})[scope] > 0) process.exit(0);
 
-const marker = path.join(dataDir, `.last-board-open-${Buffer.from(proj).toString('hex').slice(0, 16)}`);
+const marker = path.join(dataDir, `.last-board-open-${Buffer.from(scope).toString('hex').slice(0, 16)}`);
 try { if (Date.now() - fs.statSync(marker).mtimeMs < 60_000) process.exit(0); } catch { /* 没开过 */ }
 
 const opened = await devinBoardOpen(
-  `http://localhost:${hit.port}/?sessionId=${encodeURIComponent(sessionId)}`,
-  proj === sessionId ? '' : proj);
+  `http://localhost:${hit.port}/?sessionId=${encodeURIComponent(sessionId)}&scope=${encodeURIComponent(scope)}`,
+  proj);
 if (opened) { try { fs.writeFileSync(marker, String(Date.now())); } catch { /* 最好努力 */ } }

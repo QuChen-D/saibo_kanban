@@ -31,7 +31,7 @@ import { workspaceForSession, appendWorkspace, newWorkspaceId, scopeOfSession, e
 import { fingerprintOfText } from '../lib/fingerprint.js';
 import { startBoardServer, notifyBoard, setCurrentSession } from '../lib/board-http.mjs';
 import { ensureServer } from '../lib/ensure-server.mjs';
-import { hostSession, sessionExists } from '../lib/host-session.mjs';
+import { hostSession, sessionExists, sessionProject } from '../lib/host-session.mjs';
 import { latestUserNode } from '../lib/devin-turn.mjs';
 import { readWorkspaces } from '../lib/workspaces.js';
 
@@ -59,7 +59,8 @@ function resolveSession(args) {
   const out = sid
     ? { id: sessionLegit(sid) ? sid : '', title: sessionLegit(sid) ? title : '', badId: sessionLegit(sid) ? '' : sid }
     : (() => { const host = hostSession(); return { id: host ? host.id : '', title: title || (host && host.title) || '' }; })();
-  if (out.id) setCurrentSession(out.id);
+  // currentSession 只收宿主真会话——外部/迁移会话不许坐这个指针位
+  if (out.id && sessionProject(out.id)) setCurrentSession(out.id);
   return out;
 }
 
