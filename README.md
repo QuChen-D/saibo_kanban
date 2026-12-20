@@ -20,9 +20,9 @@ devin plugins install QuChen-D/saibo_kanban
 
 **用：**
 
-- 会话开始，看板网页就自动起好了（Devin 没有界面挂载点，浏览器标签页就是它的面板）。Devin 第一次调工具时会把看板开进 IDE 内部的 Browser 标签页
+- 第一条消息一发出，看板就按**项目**自动开好——开进 IDE 内部的 Browser 标签页。一个项目一块板，页面身份在开板那一刻盖章，不会自己漂去别的项目
 - 之后正常聊活就行。Devin 每轮自己记账，攒够自动整理发卡；页面自己跟着更新，不用刷新
-- 卡片做完由**你**点完成——AI 最多送到"待评审"，判完成是人的口子
+- 发卡和完结由「发卡官」签：整理出的案情递回来，AI 回签名、卡态、鉴注——完结的卡自动回盒；签错了人随时回滚，最终口子仍在人
 
 只想接 MCP 不装插件（别的 MCP 宿主也能这么接）：
 
@@ -30,7 +30,7 @@ devin plugins install QuChen-D/saibo_kanban
 devin mcp add saibo -- npx -y saibo-kanban saibo-mcp
 ```
 
-可选：环境变量里加 `DEEPSEEK_API_KEY` 就多了个"判官"——撞上旧账时由模型判一句是真重蹈还是巧合；没 key 就挂原始记录兜底，不影响主线。
+可选：环境变量里加 `DEEPSEEK_API_KEY`，发卡官的案情由模型直接自动签；没 key 就走宿主协议——案情挂在卡上，由会话里的 AI 用 `saibo.judge` 回签，不影响主线。
 
 ## DSH：装和用
 
@@ -75,6 +75,7 @@ npx saibo-kanban saibo-serve --install   # 装系统自启（win/mac/linux 都�
 | `board_view` | 看本车间的板：活卡、泳道、排队区、完结计数、页面网址 |
 | `record_turn` | 记一轮：传自己整理的要点（零 API）或原文（走模型） |
 | `consolidate` | 手动整理：把攒下的记录收进看板（平时自动） |
+| `judge` | 签发卡官案情：每案回签名、卡态（含 done）、鉴注 |
 | `card_show` | 看一张卡：字段、修订史、这条线的记录流水 |
 | `board_search` / `board_brief` | 搜条目 / 读摘要 |
 | `tip_spec` | 记录格式规范（自整理前看一眼） |
@@ -83,7 +84,7 @@ npx saibo-kanban saibo-serve --install   # 装系统自启（win/mac/linux 都�
 
 - 条目、记录、整理包全是 JSONL append-only，每次写入是新修订不是覆盖
 - 条目物理删除只留给人清错账，不可恢复；AI 不主动删
-- 完结永远由人点；AI 负责起草、挪列、挂提醒
+- 完结由发卡官签或人点；签错、点错都能回滚——AI 负责起草、挪列、挂提醒、递案情
 - 卸载插件不删数据（Devin 的 PLUGIN_DATA 卸载时由 Devin 清）
 
 ## 开发
