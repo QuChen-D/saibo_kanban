@@ -1190,6 +1190,11 @@ async function pullQueue(store, workspaceId, result, judge) {
         .filter(i => i.source && i.source.ref === ref && !i.supersededBy)
         .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))[0];
       const note = pre ? '拉动补位（带鉴注）' : '拉动补位';
+      // 前任签过名/人改过名 → 门牌传给新卡，不拿机械名重新起
+      if (prev && store.history(prev.id).some(h =>
+        /^签名/.test(h.note || '') || (h.by === 'human' && h.changes && 'title' in h.changes))) {
+        fields.title = prev.title;
+      }
       if (prev && !prev.archived) {
         store.supersede(prev.id, fields, { by: 'ai', note, expectedRev: prev.rev });
       } else {
@@ -1271,7 +1276,6 @@ function issueCard(store, workspaceId, matter, fold, result) {
       return false;
     }
     const patch = {};
-    const title = fold.cardTitle || matter.title;
     const body = String(fold.task || '').slice(0, 1800);
     const wantStatus = fold.status;
     // 搁架只认 backlog；待评审的任务本来就是空的，不能拿空 body 当搁架判据
@@ -1280,7 +1284,14 @@ function issueCard(store, workspaceId, matter, fold, result) {
     } else if (wantStatus !== 'done' && live.status !== wantStatus) {
       patch.status = wantStatus;
     }
-    if (title && live.title !== title) patch.title = title;
+    // 卡名是门牌：判官签过名（修订史有「签名」）或人改过名的卡，
+    // 折叠不许再拿末贴标题磨它；没签过的机械名才许跟随折叠
+    const titleSigned = store.history(live.id).some(h =>
+      /^签名/.test(h.note || '') || (h.by === 'human' && h.changes && 'title' in h.changes));
+    const title = fold.cardTitle || matter.title;
+    if (!titleSigned && title && live.title !== title) patch.title = title;
+    // scope 是「这卡归哪件事」的锚——跟目名走，不冻在建卡那一刻
+    if (matter.title && live.scope !== matter.title) patch.scope = matter.title;
     // body 空就不动：待评审时留着最后的任务文给人看
     if (body && live.body !== body) patch.body = body;
     if (Object.keys(patch).length) {
