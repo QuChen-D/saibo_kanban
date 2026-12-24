@@ -1,6 +1,6 @@
 {
   "name": "saibo-kanban",
-  "version": "0.14.0",
+  "version": "0.15.0",
   "description": "AI 与人共用的活看板：贴士节略→会散出卡→章接成链，引擎一份宿主各接",
   "mcpServers": {
     "saibo": {

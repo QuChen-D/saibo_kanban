@@ -1,6 +1,6 @@
 {
   "name": "saibo-kanban",
-  "version": "0.14.1",
+  "version": "0.15.0",
   "description": "AI 与人共用的活看板：对话按会分段、散会成章、章接成链，字段级修订可回滚，零 token 纠错。",
   "keywords": [
     "dsh",
