@@ -19,8 +19,9 @@ import { devinBoardOpen } from '../lib/devin-open.mjs';
 import { ensureServer } from '../lib/ensure-server.mjs';
 import { lastTurn } from '../lib/devin-turn.mjs';
 import { ensureWorkspace } from '../lib/workspaces.js';
-import { TIP_PROMPT, parseTips } from '../lib/tips.js';
-import { settleTips, turnCovered, markCovered, callModel, autoConsolidate, pendingJudges } from '../index.js';
+import { TIP_PROMPT, parseTips, parseBoundary, readTips } from '../lib/tips.js';
+import { recordTurnBoundary, openMeeting } from '../lib/meetings.mjs';
+import { settleTips, turnCovered, markCovered, callModel, pendingJudges, emitMeetingCards } from '../index.js';
 import { Store, defaultDataDir } from '../store.js';
 import { normalizeKinds } from '../core.js';
 
@@ -100,26 +101,34 @@ async function harvestLastTurn(sid) {
   if (turnCovered(store, sid, turn.userNodeId)) return;
   const model = resolveModel();
   if (!model) {
-    inject('saibo：上一轮还没收账。本轮收尾请把「助手输出+这条用户消息」自蒸馏成贴士调 saibo.record_turn（tips 参数，一行一条 STATE | TITLE | CONTENT：干活标 TASK/DONE，卡住标 BLOCKED，规矩标 RULE，事实标 NOTE）。');
+    inject('saibo：上一轮还没收账。本轮收尾请把「助手输出+这条用户消息」自蒸馏调 saibo.record_turn（tips 参数：判词行 TOPIC | unchanged|新题 和 CLOSED | yes|no，贴士每行一条 STATE | CONTENT，规范见 saibo.tip_spec）。');
     return;
   }
   try {
     const out = await model({
       system: TIP_PROMPT,
-      user: ['【这一回合里助手和工具的输出】', turn.pair.assistant || '（空）', '',
+      user: ['CURRENT TOPIC: ' + ((openMeeting(dataDir, ws.id) || {}).topic || 'none'), '',
+        '【这一回合里助手和工具的输出】', turn.pair.assistant || '（空）', '',
         '【这一轮用户说的】', turn.pair.user].join('\n')
     });
     const tips = parseTips((out && out.text) || '');
     const texts = tips.length
-      ? settleTips(store, { workspaceId: ws.id, sessionId: sid, pair: turn.pair }, tips, null, model || 'host')
+      ? settleTips(store, { workspaceId: ws.id, sessionId: sid, pair: turn.pair }, tips)
       : [];
+    // 判词落会账本+会散出卡——跟 record_turn 的 API 路同一套工序
+    const tipIds = readTips(dataDir)
+      .filter(t => t.source && t.source.sessionId === sid && t.source.seqLo === turn.pair.seqLo)
+      .map(t => t.id);
+    const segs = recordTurnBoundary(dataDir, {
+      workspaceId: ws.id, seq: turn.pair.seqLo,
+      boundary: parseBoundary((out && out.text) || ''), tipIds,
+      fallbackTopic: (texts && texts[0] || '').slice(0, 60) || undefined
+    });
+    await emitMeetingCards(store, ws.id, segs.closed, model || 'host');
     markCovered(dataDir, sid, turn.userNodeId, turn.userNodeId);
-    // 攒包大扫除：并目+全目重折+卡对齐——跟 record_turn 同一条支线，不丢
-    const fakeCtx = { get: n => n === 'credentials' ? { resolve: async () => ({ value: modelConfig().key }) } : null };
-    await Promise.resolve(autoConsolidate(fakeCtx, store, {}, sid)).catch(() => null);
     const pj = pendingJudges(store, ws.id);
     const pjNote = Object.keys(pj).length
-      ? `另有 ${Object.keys(pj).length} 张卡待签名——案情在 record_turn/board_view 响应的 pendingJudges 里（未进卡贴士段+机械草稿+撞中判词），签完调 saibo.judge 递 {name,status,warn}。`
+      ? `另有 ${Object.keys(pj).length} 个会散案情待签名——案情在 record_turn/board_view 响应的 pendingJudges 里（贴束全文+前卡名），签完调 saibo.judge 递 {name,status}。`
       : '';
     inject(`saibo 已自动收账上一轮（${tips.length} 贴，车间 ${ws.id}）——无需再调 saibo.record_turn。${pjNote}`);
   } catch { /* 收账失败下轮再说，不挡用户 */ }

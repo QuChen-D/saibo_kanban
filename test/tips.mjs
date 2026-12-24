@@ -8,8 +8,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  appendDismiss, appendTip, estimateTokens, parseTips, readDismiss, readTips,
-  removeTips, retagTips, tipsOfWorkspace
+  appendTip, estimateTokens, parseTips, parseBoundary, readTips,
+  tipsOfWorkspace
 } from '../lib/tips.js';
 
 const LF = String.fromCharCode(10);
@@ -88,13 +88,28 @@ await ok('解析：NONE 和排版残片不收', () => {
   assert.equal(one[0].content, 'a | b');
 });
 
-await ok('叉掉只是排除，不销毁贴士', () => {
-  const dir = tmp();
-  const tip = appendTip(dir, { content: '一条贴士' });
-  appendDismiss(dir, { tipId: tip.id, workspaceId: 'w1', sessionId: 's1' });
-  appendDismiss(dir, { tipId: tip.id, workspaceId: 'w2', sessionId: 's2' });
-  assert.equal(readTips(dir).length, 1, '贴士还在');
-  assert.equal(readDismiss(dir).length, 2, '叉掉次数要能累加，将来人工销毁有依据');
+await ok('新格式两段：STATE | CONTENT；判词行不当贴士收', () => {
+  const rows = parseTips(
+    'TOPIC | 门禁扣减\nCLOSED | no\n' +
+    'NOTE | 定了多卡会员扫中哪条权益扣哪条\n' +
+    'TASK | 跑迁移\n'
+  );
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0].state, 'note');
+  assert.equal(rows[0].content, '定了多卡会员扫中哪条权益扣哪条');
+  assert.equal(rows[0].title, '定了多卡会员扫中哪条权益扣哪条'.slice(0, 40), '显示名从内容头合成，模型不用写');
+  assert.equal(rows[1].state, 'task');
+});
+
+await ok('parseBoundary：topic/closed 两行拆出来', () => {
+  assert.deepEqual(
+    parseBoundary('TOPIC | 门禁扣减\nCLOSED | no\nNOTE | x'),
+    { topic: '门禁扣减', closed: false }
+  );
+  assert.deepEqual(
+    parseBoundary('TOPIC | unchanged\nCLOSED | yes'),
+    { topic: null, closed: true }
+  );
 });
 
 await ok('归属：先按 workspaceId，老贴士退回按来源会话认', () => {
@@ -107,27 +122,11 @@ await ok('归属：先按 workspaceId，老贴士退回按来源会话认', () =
   assert.deepEqual(mine.map(t => t.content).sort(), ['新贴士', '老贴士'].sort());
 });
 
-await ok('改签：老贴士的 mu 字段指到新目（兼容路，新贴士走挂接指针）', () => {
+await ok('销毁：移除——贴士永存，档案不销毁', () => {
   const dir = tmp();
-  const a = appendTip(dir, { content: '老料', source: { sessionId: 's1' } });
-  // 老数据带 mu——手工补一行模拟旧格式
-  const file = path.join(dir, 'tips.jsonl');
-  const raw = JSON.parse(fs.readFileSync(file, 'utf8').trim());
-  raw.mu = 'e-old';
-  fs.writeFileSync(file, JSON.stringify(raw) + LF);
-  retagTips(dir, [a.id], 'e-new');
-  assert.equal(readTips(dir)[0].mu, 'e-new');
-});
-
-await ok('销毁：函数还在（人工兜底用），没命中的不算删', () => {
-  const dir = tmp();
-  const a = appendTip(dir, { content: '一' });
-  const b = appendTip(dir, { content: '二' });
-  appendTip(dir, { content: '三' });
-  assert.equal(removeTips(dir, [a.id, b.id]), 2);
-  assert.equal(readTips(dir).length, 1);
-  assert.equal(removeTips(dir, []), 0);
-  assert.equal(removeTips(dir, ['没有这条']), 0);
+  appendTip(dir, { content: '一' });
+  appendTip(dir, { content: '二' });
+  assert.equal(readTips(dir).length, 2);
 });
 
 await ok('token 估算：中文按字算', () => {

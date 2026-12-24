@@ -371,7 +371,6 @@ window.__ModuleLoader__.load({
         return [...set].sort();
       }, [items]);
 
-      const STATE_LABEL = { note: '记', task: '任务', done: '毕', shelved: '搁', blocked: '卡', rule: '戒' };
       const openCard = id => api('get', { id }).then(d => setDetail(d)).catch(e => setError(e.message));
       const drawer = detail ? h('div', { className: 'sk-drawer' },
         h('div', { className: 'sk-drawer-head' },
@@ -379,32 +378,17 @@ window.__ModuleLoader__.load({
           h('button', { className: 'sk-btn', onClick: () => setDetail(null) }, '关闭')
         ),
         h('div', { className: 'sk-drawer-body' },
-          // 当下：卡面 = 折叠/签名产物，只读——写它也活不过下次归拢
+          // 当下：卡面 = 会散签名产物，只读——写它也活不过下次签名
           h('div', { className: 'sk-field' },
             h('label', null, '当下'),
             h('div', { className: 'sk-body-text' },
               (STATUSES.find(s => s.id === detail.item.status) || {}).label || detail.item.status,
               detail.item.scope ? ' · ' + detail.item.scope : ''),
             detail.item.body ? h('div', { className: 'sk-body-text' }, detail.item.body) : null,
-            detail.item.source && detail.item.source.ref
+            detail.item.source && detail.item.source.meetingId
               ? h('div', { style: { fontSize: 12, color: 'var(--dsw-alias-label-secondary,#6b7280)' } },
-                '挂在事目 ' + detail.item.source.ref)
+                '出自会「' + (detail.item.source.topic || detail.item.source.meetingId) + '」')
               : null),
-          // 纪事本末：整本流水按 seq 排——前文不截断，卡是最后一页
-          detail.ledger && detail.ledger.length ? h('div', { className: 'sk-field' },
-            h('label', null, '纪事本末（' + detail.ledger.length + ' 段流水）'),
-            h('div', null, detail.ledger.map((tip, i) => h('div', {
-              key: tip.id || i,
-              style: { margin: '0 0 8px', paddingLeft: 8, borderLeft: '2px solid var(--dsw-alias-border-l1,#e6e7eb)' }
-            },
-              h('div', { style: { fontSize: 12, color: 'var(--dsw-alias-label-secondary,#6b7280)' } },
-                '[' + (STATE_LABEL[tip.state] || tip.state || '记') + '] '
-                + String(tip.time || '').slice(5, 16).replace('T', ' ')
-                + ' · ' + (tip.title || '')),
-              tip.content && tip.content !== tip.title
-                ? h('div', { className: 'sk-body-text', style: { fontSize: 12.5 } }, tip.content)
-                : null)))
-          ) : null,
           // 卡链：同一篇故事的上下页
           detail.chain && (detail.chain.prev || detail.chain.next) ? h('div', { className: 'sk-field' },
             h('label', null, '卡链'),
@@ -418,13 +402,14 @@ window.__ModuleLoader__.load({
                 onClick: () => openCard(detail.chain.next.id)
               }, '后任：' + detail.chain.next.title + ' →') : null)
           ) : null,
-          // 发卡官待签案情：人看得见判官在判什么
+          // 会散待签案情：人看得见判官在判什么
           detail.pendingJudge ? h('div', { className: 'sk-field' },
-            h('label', null, '发卡官案情（待签）'),
+            h('label', null, '会散案情（待签名）'),
             h('div', { className: 'sk-body-text', style: { fontSize: 12.5 } },
-              detail.pendingJudge.verdicts
-                ? '撞中判词：' + detail.pendingJudge.verdicts
-                : '机械态 ' + (detail.pendingJudge.mechStatus || '') + '，待签名'),
+              '会「' + (detail.pendingJudge.topic || '') + '」'
+              + (detail.pendingJudge.prevCardName
+                ? ' · 撞中前卡「' + detail.pendingJudge.prevCardName + '」' : ''),
+            ),
           ) : null,
           // 人手动作：挪状态（含完结回盒）——改卡面的名/体/归属不在这，那是流水的活
           h('div', { style: { display: 'flex', gap: 8, flexWrap: 'wrap' } },
@@ -718,10 +703,7 @@ window.__ModuleLoader__.load({
         setConsolidating(true);
         api('workspace.consolidate', { sessionId })
           .then(result => {
-            const c = result && result.cards ? result.cards : {};
-            flashNote('收纳完：折叠 ' + (result && result.folded || 0) + ' 线 · 并 ' + (result && result.merged ? result.merged.length : 0)
-              + ' 目 · 发 ' + (c.issued || 0) + ' 改 ' + (c.revised || 0) + ' 卡 · 排队 ' + (c.queued || 0)
-              + (result && result.precedents ? ' · 鉴注 ' + result.precedents : ''), 6000);
+            flashNote((result && result.note) || '收纳完', 6000);
           })
           .catch(error => flashNote('收纳没成：' + ((error && error.message) || ''), 8000))
           .finally(() => setConsolidating(false));

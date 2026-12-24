@@ -2,13 +2,13 @@
 /**
  * saibo-mcp — 赛博看板的 Devin/MCP 接入侧。
  *
- * 架构分层：引擎只有一份（index.js 导出的 harvestTurn/consolidateWorkspace/
- * boardView/foldMatter），宿主各接各的——DSH 走 apply()，人走 bin/board.mjs，
+ * 架构分层：引擎只有一份（index.js 导出的 harvestTurn/emitMeetingCards/
+ * boardView），宿主各接各的——DSH 走 apply()，人走 bin/board.mjs，
  * Devin 走这个 stdio MCP server。升级只升引擎，两边天然同步。
  *
  * 接法：devin mcp add saibo -- node /path/to/bin/saibo-mcp.mjs
  * 环境变量：SAIBO_DATA_DIR（台账目录，默认 $DSH_HOME/saibo_kanban）
- *           DEEPSEEK_API_KEY / SAIBO_DEEPSEEK_KEY（收贴士+殷鉴判官要）
+ *           DEEPSEEK_API_KEY / SAIBO_DEEPSEEK_KEY（蒸馏贴士+签名判官要）
  *           SAIBO_BASE_URL / SAIBO_MODEL（可选，默认 deepseek 官方+deepseek-chat）
  *
  * 协议：stdio 上换行分隔的 JSON-RPC 2.0（MCP 标准传输），手搓无依赖。
@@ -22,11 +22,12 @@ import { Store, defaultDataDir } from '../store.js';
 import { normalizeKinds } from '../core.js';
 import { createTools } from '../tools.js';
 import {
-  boardView, consolidateWorkspace, autoConsolidate, harvestTurn, settleTips,
-  foldMatter, ledgerOfMatter, callModel, markCovered, turnCovered,
+  boardView, consolidateWorkspace, harvestTurn, settleTips, emitMeetingCards,
+  callModel, markCovered, turnCovered,
   applyJudgment, pendingJudges
 } from '../index.js';
-import { TIP_PROMPT, parseTips } from '../lib/tips.js';
+import { TIP_PROMPT, parseTips, parseBoundary, readTips } from '../lib/tips.js';
+import { recordTurnBoundary, openMeeting } from '../lib/meetings.mjs';
 import { workspaceForSession, appendWorkspace, newWorkspaceId, scopeOfSession, ensureWorkspace } from '../lib/workspaces.js';
 import { fingerprintOfText } from '../lib/fingerprint.js';
 import { startBoardServer, notifyBoard } from '../lib/board-http.mjs';
@@ -128,10 +129,29 @@ function appendTranscript(sessionId, rows) {
   );
 }
 
+/** 这条会话最后一条用户消息原文（重发去重用）。 */
+function lastUserText(sessionId) {
+  const file = path.join(dataDir, 'transcripts', sessionId + '.jsonl');
+  let raw = '';
+  try { raw = fs.readFileSync(file, 'utf8'); } catch { return ''; }
+  const lines = raw.split(LF).filter(Boolean);
+  for (let i = lines.length - 1; i >= 0; i--) {
+    try {
+      const r = JSON.parse(lines[i]);
+      if (r && r.role === 'user' && r.text) return String(r.text);
+    } catch { /* 坏行跳过 */ }
+  }
+  return '';
+}
+
+function normText(s) {
+  return String(s || '').replace(/\s+/g, ' ').trim();
+}
+
 const TOOLS = [
   {
     name: 'board_view',
-    description: '车间看板：本道活卡+泳道+排队区+完结计数',
+    description: '车间看板：本道活卡（链尾投影）+沾边道+完结计数',
     inputSchema: { type: 'object', properties: {
       sessionId: { type: 'string', description: '会话 id（定位本车间；空自动取宿主当前会话，再空看全局）' }
     } }
@@ -152,7 +172,7 @@ const TOOLS = [
   },
   {
     name: 'card_show',
-    description: '看一张卡：字段+修订史+它那条线的贴士流水和折叠产物',
+    description: '看一张卡：字段+修订史+它那条链的全部章（prevCard 顺指针回溯+后继）',
     inputSchema: { type: 'object', properties: {
       id: { type: 'string' }
     }, required: ['id'] }
@@ -164,31 +184,30 @@ const TOOLS = [
   },
   {
     name: 'record_turn',
-    description: '记一回合。两条路：① 你自己把回合蒸馏成贴士，tips 传 STATE|TITLE|CONTENT 行（推荐，零 API，规范见 tip_spec）；② 只传 user+assistant 原文，交给 API 模型收（要有 key）。贴士落台账后归卷，攒够自动收纳。',
+    description: '记一回合。两条路：① 你自己把回合蒸馏成贴士，tips 传 TOPIC/CLOSED 判词行 + STATE|CONTENT 贴行（推荐，零 API，规范见 tip_spec）；② 只传 user+assistant 原文，交给 API 模型收（要有 key）。贴士落台账，判词驱动会段——会散出卡。',
     inputSchema: { type: 'object', properties: {
       sessionId: { type: 'string', description: '会话/工作区标识，同一对话用同一个；空则自动取宿主当前会话' },
       title: { type: 'string', description: '这个对话的显示名（空则用宿主会话名；变了就跟着改车间名）' },
       user: { type: 'string', description: '这轮用户说的' },
       assistant: { type: 'string', description: '这轮助手输出的' },
-      tips: { type: 'string', description: '你自己蒸馏的贴士：每行 STATE | TITLE | CONTENT' }
+      tips: { type: 'string', description: '你自己蒸馏的贴士：判词行 TOPIC|CLOSED + 每行 STATE | CONTENT' }
     } }
   },
   {
     name: 'consolidate',
-    description: '手动收纳：并目→折叠→发卡/拉动→殷鉴，全脚本立即跑完',
+    description: '手动收纳：改道复盘（抽鉴+链互撞巡检）——还没装，先把口子留着',
     inputSchema: { type: 'object', properties: {
       sessionId: { type: 'string', description: '空则自动取宿主当前会话' }
     } }
   },
   {
     name: 'judge',
-    description: '回签名：发卡官案情递到你这了（record_turn/board_view 响应的 pendingJudges，含未进卡贴士段+机械草稿+撞中判词）。你按一目尺寸签三样：卡名（整件事的名，不是末贴的名）、卡态（语境判）、鉴注（撞中才判）。签完递回来——判三在人。',
+    description: '回签名：案情递到你这了（record_turn/board_view 响应的 pendingJudges）。案情带贴束全文+前卡名——签两笔：卡名（这整件事的名，当事人口吻，名词短语）+卡态；链指针撞库时已放好，不用你判。签完递回来——判三在人。',
     inputSchema: { type: 'object', properties: {
-      cardRef: { type: 'string', description: 'pendingJudges 的键（workspaceId/matterId）' },
+      cardRef: { type: 'string', description: 'pendingJudges 的键（workspaceId/meetingId）' },
       cardId: { type: 'string', description: '或直接给卡 id' },
-      name: { type: 'string', description: '卡名：这整件事的名（名词短语）；机械名仍合适就传机械名' },
-      status: { type: 'string', description: '卡态：todo|in_progress|in_review|blocked|backlog|done；拿不准传机械态；done 只在可交付物真做完时签，签错人回滚' },
-      warn: { type: 'string', description: '鉴注：撞中判词才判——是不是重蹈覆辙一句话；没撞中/不重复就传空' }
+      name: { type: 'string', description: '卡名：这整件事的名（名词短语，当事人口吻）；前卡名是起名参照' },
+      status: { type: 'string', description: '卡态：todo|in_progress|in_review|blocked|backlog|done；done 只在可交付物真做完时签，签错人回滚' }
     } }
   }
 ];
@@ -227,21 +246,36 @@ async function callTool(name, args) {
     case 'card_show': {
       const item = store.get(String(args.id || ''));
       const out = { item, history: store.history(item.id) };
-      const ref = item && item.source && item.source.ref;
-      const parts = String(ref || '').split('/');
-      if (parts.length === 2 && parts[0] && parts[1]) {
-        const ledger = ledgerOfMatter(store, parts[0], parts[1]);
-        out.fold = foldMatter(ledger);
-        out.ledger = ledger.map(tip => ({
-          id: tip.id, state: tip.state || 'note',
-          title: tip.title || '', content: tip.content || tip.text || '',
-          seq: tip.source && tip.source.seqLo
-        }));
+      // 链：prevCard 顺指针回溯到头，再顺找后继——详情能看到全部章
+      const prevOf = it => it && it.source && it.source.prevCard;
+      const chain = [];
+      let cur = item, guard = 0;
+      while (cur && guard++ < 50) {
+        chain.unshift({ id: cur.id, title: cur.title, status: cur.status, archived: !!cur.archived });
+        const prev = prevOf(cur);
+        cur = prev ? [...store.items.values()].find(i => i.id === prev) : null;
       }
+      cur = item; guard = 0;
+      while (cur && guard++ < 50) {
+        const next = [...store.items.values()].find(i => !i.archived && prevOf(i) === cur.id);
+        if (!next) break;
+        chain.push({ id: next.id, title: next.title, status: next.status, archived: !!next.archived });
+        cur = next;
+      }
+      if (chain.length > 1) out.chain = chain;
       return out;
     }
-    case 'tip_spec':
-      return { prompt: TIP_PROMPT, format: 'STATE | TITLE | CONTENT（一行一条）', states: ['NOTE', 'TASK', 'DONE', 'SHELVED', 'BLOCKED', 'RULE'] };
+    case 'tip_spec': {
+      const s = resolveSession(args);
+      const sid = s.id;
+      const cur = sid ? openMeeting(dataDir, (workspaceForSession(dataDir, sid) || {}).id) : null;
+      return {
+        prompt: TIP_PROMPT,
+        format: 'TOPIC | unchanged|新题\nCLOSED | yes|no\nSTATE | CONTENT（一行一条，或 NONE）',
+        states: ['NOTE', 'TASK', 'DONE', 'SHELVED', 'BLOCKED', 'RULE'],
+        currentTopic: cur ? cur.topic : 'none'
+      };
+    }
     case 'record_turn': {
       const s = resolveSession(args);
       const sid = s.id;
@@ -260,24 +294,46 @@ async function callTool(name, args) {
       if (turnCovered(store, sid, seq)) {
         return { ok: true, workspace: ws.id, seq, already: true, tips: 0, texts: [] };
       }
+      // 重发去重：同一条用户消息再发一遍（打断重试）不重判——同文同判是噪声
+      const lastUser = lastUserText(sid);
+      if (user && lastUser && normText(user) === normText(lastUser)) {
+        markCovered(dataDir, sid, seq, seq);
+        return { ok: true, workspace: ws.id, seq, dup: true, tips: 0, texts: [] };
+      }
       appendTranscript(sid, [
         { seq, role: 'assistant', text: assistant, time: new Date().toISOString() },
         { seq, role: 'user', text: user, time: new Date().toISOString() }
       ]);
       const pair = { assistant, user, seqLo: seq, seqHi: seq };
-      let texts;
+      let texts, segs;
       if (tipsText) {
         // 自蒸馏：Devin 自己就是模型——它写的贴士解析后直接落台账，零 API
-        texts = settleTips(store, { workspaceId: ws.id, sessionId: sid, pair }, parseTips(tipsText), null, call || 'host');
+        texts = settleTips(store, { workspaceId: ws.id, sessionId: sid, pair }, parseTips(tipsText));
+        // 边界判词落会账本（自蒸馏路：判词在 tips 文本里，这侧自己落）
+        const boundary = parseBoundary(tipsText);
+        const tipIds = readTips(dataDir)
+          .filter(t => t.source && t.source.sessionId === sid && t.source.seqLo === seq)
+          .map(t => t.id);
+        segs = recordTurnBoundary(dataDir, {
+          workspaceId: ws.id, seq, boundary, tipIds,
+          fallbackTopic: (texts && texts[0] || '').slice(0, 60) || undefined
+        });
+        // 会散出卡：自蒸馏路的判官就是宿主自己（配了 API 就当场签）
+        await emitMeetingCards(store, ws.id, segs.closed, call || 'host');
       } else {
-        texts = await harvestTurn(store, { workspaceId: ws.id, sessionId: sid, pair }, call);
+        // API 路：边界落账+成卡都在 harvestTurn 内做完，segs 走 aux 带出来
+        const aux = {};
+        texts = await harvestTurn(store, { workspaceId: ws.id, sessionId: sid, pair }, call, undefined, aux);
+        segs = aux.segs || { closed: [], current: null };
       }
       markCovered(dataDir, sid, seq, seq);
-      // 攒够一包自动收——跟 DSH 那条 autoConsolidate 一个引擎（早退返回 null 不是 promise）
-      const packed = await Promise.resolve(autoConsolidate(fakeCtx, store, {}, sid)).catch(() => null);
       notifyBoard();
-      const out = { ok: true, workspace: ws.id, seq, tips: texts ? texts.length : 0, texts: texts || [], packed: Boolean(packed) };
-      // 宿主判官的案情递进来：本轮发卡撞了殷鉴的，案情挂响应里等判
+      const out = {
+        ok: true, workspace: ws.id, seq, tips: texts ? texts.length : 0, texts: texts || [],
+        currentTopic: segs.current ? segs.current.topic : 'none',
+        closedMeetings: segs.closed.map(m => ({ id: m.id, topic: m.topic, seqLo: m.seqLo, seqHi: m.seqHi, tips: m.tipIds.length, reason: m.closeReason }))
+      };
+      // 会散案情递进来：等签的卡挂响应里，签完调 judge 递回
       const pj = pendingJudges(store, ws.id);
       if (Object.keys(pj).length) out.pendingJudges = pj;
       return out;
@@ -285,7 +341,7 @@ async function callTool(name, args) {
     case 'judge': {
       const out = applyJudgment(store, {
         cardRef: args.cardRef, cardId: args.cardId,
-        name: args.name, status: args.status, warn: args.warn
+        name: args.name, status: args.status
       });
       notifyBoard();
       return out;

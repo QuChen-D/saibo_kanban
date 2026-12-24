@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Saibo Kanban",
-    "description": "A living board shared by you and the agent: conversations are compiled into living manuscripts, cards flow and retire on their own — you supervise, and every change is reversible.",
+    "description": "A living board shared by you and the agent: conversations segment into meetings, each closing meeting becomes a card, and chained chapters tell the whole story — you supervise, and every change is reversible.",
     "detail": "docs/DETAIL.md"
   }
 }

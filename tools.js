@@ -5,10 +5,8 @@
  * 写能力不在 AI 手里，就不存在「它会不会去写」这个问题。
  */
 import { DEFAULT_KINDS, STATUSES, BoardError } from './core.js';
-import { readMatters, mattersOfWorkspace, resolveMatterId } from './lib/matters.js';
-import { readLinks } from './lib/linklog.js';
-import { readTips } from './lib/tips.js';
 import { readWorkspaces } from './lib/workspaces.js';
+import { workspaceOfItem } from './lib/collide.mjs';
 import { buildIndex, searchIndex } from './lib/recall.js';
 
 const text = value => [{ type: 'text', text: value }];
@@ -117,7 +115,7 @@ export function createTools(store, options = {}) {
     },
     {
       name: 'board_recall',
-      description: '跨对话召回：翻所有工作区的事稿，找以前聊过的相关的事。只读，不修改数据。借鉴用——找到了可以看它的现状和拐点。',
+      description: '跨对话召回：撞所有工作区的卡（活卡回盒卡都撞），找以前聊过的相关的事。只读，不修改数据。借鉴用——找到了可以看它的现状和拐点。',
       parameters: {
         type: 'object',
         properties: {
@@ -134,41 +132,24 @@ export function createTools(store, options = {}) {
         },
         render: (_args, value) => text(value.hits.length === 0
           ? '以前没聊过相关的事'
-          : value.hits.map(hit => `- ${hit.matter}@${hit.wsTitle}｜${hit.title}${hit.summary ? '｜' + hit.summary.slice(0, 80) : ''}`).join('\n'))
+          : value.hits.map(hit => `- ${hit.card}@${hit.wsTitle}｜${hit.title}${hit.summary ? '｜' + hit.summary.slice(0, 80) : ''}`).join('\n'))
       },
       execute: wrap(async args => {
         const dataDir = options.dataDir;
         if (!dataDir) return { hits: [] };
-        const matterRows = readMatters(dataDir);
-        const linkRows = readLinks(dataDir);
-        const tipRows = readTips(dataDir);
         const workspaces = readWorkspaces(dataDir);
         const wsTitle = new Map(workspaces.map(ws => [ws.id, ws.what || ws.title || ws.id]));
-        // 目的检索签名：目名 + 挂着贴士的标题（挂接指针为主，老贴士 mu 兜底）
-        const titlesOf = new Map();
-        const pushTitle = (matterId, label) => {
-          const mu = resolveMatterId(matterRows, matterId);
-          if (!mu || !label) return;
-          const list = titlesOf.get(mu) || [];
-          list.push(label);
-          titlesOf.set(mu, list);
-        };
-        for (const row of linkRows) pushTitle(row.matterId, row.tipTitle);
-        for (const tip of tipRows) {
-          if (tip.mu) pushTitle(tip.mu, tip.title || tip.content || tip.text || '');
-        }
+        const liveWs = new Set(workspaces.filter(ws => ws.state !== 'merged').map(ws => ws.id));
         const items = new Map();
-        for (const ws of workspaces) {
-          if (ws.state === 'merged') continue;
-          for (const m of mattersOfWorkspace(matterRows, ws.id)) {
-            const key = ws.id + '/' + m.id;
-            items.set(key, {
-              id: key,
-              title: m.title,
-              body: (titlesOf.get(m.id) || []).slice(-30).join('\n'),
-              updatedAt: m.time
-            });
-          }
+        for (const item of store.items.values()) {
+          const ws = workspaceOfItem(item);
+          if (!ws || !liveWs.has(ws)) continue;
+          items.set(item.id, {
+            id: item.id, ws,
+            title: item.title,
+            body: String(item.body || '').slice(0, 1500),
+            updatedAt: item.updatedAt
+          });
         }
         if (!items.size) return { hits: [] };
         const index = buildIndex(items);
@@ -178,15 +159,13 @@ export function createTools(store, options = {}) {
         return {
           hits: hits
             .filter(hit => hit.reason !== '低分')
-            .map(hit => {
-              const [ws, matter] = hit.item.id.split('/');
-              return {
-                ws, wsTitle: wsTitle.get(ws) || ws, matter,
-                title: hit.item.title,
-                summary: String(hit.item.body || '').slice(0, 300),
-                score: Number(hit.score.toFixed(2))
-              };
-            })
+            .map(hit => ({
+              ws: hit.item.ws, wsTitle: wsTitle.get(hit.item.ws) || hit.item.ws,
+              card: hit.item.id,
+              title: hit.item.title,
+              summary: String(hit.item.body || '').slice(0, 300),
+              score: Number(hit.score.toFixed(2))
+            }))
         };
       })
     }

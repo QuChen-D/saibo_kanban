@@ -443,10 +443,15 @@ function normalizeSource(source) {
   if (!source) return null;
   if (typeof source === 'string') return { type: 'manual', ref: source };
   if (typeof source === 'object') {
-    return {
+    const out = {
       type: typeof source.type === 'string' ? source.type : 'manual',
       ref: typeof source.ref === 'string' ? source.ref : ''
     };
+    // 会议卡链字段透传：会出处 + seq 区间 + 前驱指针
+    for (const k of ['workspaceId', 'meetingId', 'seqLo', 'seqHi', 'prevCard', 'prev']) {
+      if (source[k] !== undefined) out[k] = source[k];
+    }
+    return out;
   }
   return null;
 }

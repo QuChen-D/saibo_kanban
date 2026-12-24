@@ -16,7 +16,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Store, defaultDataDir } from '../store.js';
 import { normalizeKinds } from '../core.js';
-import { harvestTurn, settleTips, autoConsolidate, callModel, markCovered, turnCovered } from '../index.js';
+import { harvestTurn, settleTips, callModel, markCovered, turnCovered } from '../index.js';
 import { parseTips, estimateTokens } from '../lib/tips.js';
 import { ensureWorkspace } from '../lib/workspaces.js';
 import { devinSessionsDb } from '../lib/host-session.mjs';
@@ -33,13 +33,6 @@ const call = apiKey
     messages: [{ role: 'system', content: input.system }, { role: 'user', content: input.user }]
   })
   : null;
-const fakeCtx = {
-  get(name) {
-    if (name === 'credentials') return { resolve: async () => ({ value: apiKey }) };
-    if (name === 'sessions') return { get: () => null };
-    return null;
-  }
-};
 
 /** chat_message JSON → 可见文本：跟 devin-turn.textOf 同契约。 */
 function textOf(row) {
@@ -149,7 +142,6 @@ if (cmd === 'run') {
     if (texts) markCovered(dataDir, sessionId, t.seq, t.seq);
     done += 1;
   }
-  await Promise.resolve(autoConsolidate(fakeCtx, store, {}, sessionId)).catch(() => null);
   console.log(JSON.stringify({ ok: true, workspace: ws.id, turns: done, skipped, distilled: Boolean(call) }));
   process.exit(0);
 }
@@ -170,11 +162,10 @@ if (cmd === 'settle') {
     const tips = parseTips(String(o.tips || ''));
     if (!tips.length) { markCovered(dataDir, sessionId, t.seq, t.seq); continue; }
     const pair = { user: t.user, assistant: t.assistant, seqLo: t.seq, seqHi: t.seq };
-    settleTips(store, { workspaceId: ws.id, sessionId, pair, startedAt: t.startedAt }, tips, undefined, call);
+    settleTips(store, { workspaceId: ws.id, sessionId, pair, startedAt: t.startedAt }, tips);
     markCovered(dataDir, sessionId, t.seq, t.seq);
     done += 1;
   }
-  await Promise.resolve(autoConsolidate(fakeCtx, store, {}, sessionId)).catch(() => null);
   console.log(JSON.stringify({ ok: true, workspace: ws.id, settled: done, missing: missing.length }));
   process.exit(0);
 }

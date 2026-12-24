@@ -120,41 +120,6 @@ await ok('一轮结束会真的写出贴士', async () => {
   }
 });
 
-await ok('归卷：贴士本体存一次，挂接走 index 指针；够不着的当场发新号', async () => {
-  const { readMatters, appendMatter } = await import('../lib/matters.js');
-  const { readLinks } = await import('../lib/linklog.js');
-  const ws = readTips(dir)[0] && (await import('../lib/workspaces.js')).workspaceForSession(dir, 's1');
-  const seeded = appendMatter(dir, { workspaceId: ws.id, title: '断代处理方案定案' });
-  const stub = stubFetch(
-    'NOTE | 断代处理方案 | 断代处理方案定了：标题变才算改朝' + LF
-    + 'NOTE | 队列机制 | 队列机制收目排一条串行队'
-  );
-  try {
-    const before = readTips(dir).length;
-    emit('user/message', {});
-    emit('assistant/message', {});
-    emit('turn/end', {});
-    for (let i = 0; i < 40; i += 1) {
-      if (readTips(dir).length >= before + 2) break;
-      await sleep(50);
-    }
-    const tips = readTips(dir).slice(before);
-    assert.equal(tips.length, 2, '两条都要落盘，实际 ' + tips.length);
-    const links = readLinks(dir).filter(l => l.workspaceId === ws.id);
-    const linkOf = tip => links.filter(l => l.tipId === tip.id).map(l => l.matterId);
-    assert.deepEqual(linkOf(tips[0]), [seeded.id], '沾边的挂到旧目，实际 ' + JSON.stringify(linkOf(tips[0])));
-    const matters = readMatters(dir);
-    const issued = matters.filter(m => m.title === '队列机制');
-    assert.equal(issued.length, 1, '够不着的要当场发新号，目名拿贴士标题顶上');
-    assert.deepEqual(linkOf(tips[1]), [issued[0].id], '新贴士挂到发出来的号');
-    assert.ok('seqLo' in tips[0].source, '要记 seq 指针（内存兜底时为 null）');
-    assert.ok(stub.calls.length >= 1);
-    assert.ok(!stub.calls[0].body.includes(seeded.id), '目表不进上下文，实际：' + stub.calls[0].body.slice(0, 400));
-  } finally {
-    stub.restore();
-  }
-});
-
 await ok('模型说「没有」时不写脏数据', async () => {
   const before = readTips(dir).length;
   const stub = stubFetch('没有');
