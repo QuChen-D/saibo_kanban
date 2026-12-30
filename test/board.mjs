@@ -1,5 +1,5 @@
 /**
- * 车间看板自测：本道+沾边道、链尾投影、done 回盒、检索名单。不依赖 DSH。
+ * 车间看板自测：本道+沾边道、各卡各站各列、done 回盒、检索名单。不依赖 DSH。
  * 运行：node test/board.mjs
  */
 import fs from 'node:fs';
@@ -8,7 +8,7 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 import { Store } from '../store.js';
 import { normalizeKinds } from '../core.js';
-import { boardView, refreshRelated } from '../index.js';
+import { boardView, refreshRelated, dispatch } from '../index.js';
 import { appendWorkspace } from '../lib/workspaces.js';
 import { relatedOf } from '../lib/related.js';
 
@@ -58,15 +58,18 @@ await ok('不相干的不上板：没挂工作区的卡、没在名单里的道�
   assert.ok(!view.lanes.find(l => l.id === 'w-c'), '不相干的道不出现');
 });
 
-await ok('链尾投影：被 prevCard 指着的章不上板，只挂链尾', () => {
+await ok('各卡各站各列：链上每章按自己的态上板，投影已死', () => {
   const c1 = store.record({ title: '门禁扣减第一章', kind: 'task', status: 'in_progress', source: wsrc('w-a') }, { by: 'ai' });
   const c2 = store.record({
     title: '门禁扣减第二章', kind: 'task', status: 'todo',
     source: { type: 'workspace', ref: 'w-a', prevCard: c1.id }
   }, { by: 'ai' });
   const view = boardView(store, { sessionId: 's1' });
-  assert.ok(!view.items.find(i => i.id === c1.id), '前一章被指着，不上板');
-  assert.ok(view.items.find(i => i.id === c2.id), '链尾上板');
+  const a = view.items.find(i => i.id === c1.id);
+  const b = view.items.find(i => i.id === c2.id);
+  assert.ok(a && b, '链上两章都上板');
+  assert.equal(a.status, 'in_progress');
+  assert.equal(b.status, 'todo', '各站各的列');
 });
 
 await ok('检索落名单：沾边的别车间卡进沾边名单', () => {
@@ -95,6 +98,24 @@ await ok('完结回盒：done 不上板只计数', () => {
   const view = boardView(store, { sessionId: 's1' });
   assert.ok(!view.items.find(i => i.id === done.id), '回盒的卡不进板');
   assert.equal(view.stats.doneTotal, 1, '计数照算');
+});
+
+await ok('插链手术：孤儿插到前驱后，原后继让位改指它', async () => {
+  const a = store.record({ title: '链甲', kind: 'task', status: 'todo', source: wsrc('w-a') }, { by: 'ai' });
+  const b = store.record({ title: '链乙', kind: 'task', status: 'todo',
+    source: { type: 'workspace', ref: 'w-a', prevCard: a.id } }, { by: 'ai' });
+  const c = store.record({ title: '孤儿丙', kind: 'task', status: 'todo', source: wsrc('w-a') }, { by: 'ai' });
+  const r = await dispatch(null, store, null, null, 'relink', { id: c.id, prevCard: a.id });
+  assert.ok(r.ok);
+  assert.equal(store.get(c.id).source.prevCard, a.id, '孤儿接到甲后面');
+  assert.equal(r.moved, b.id, '原后继该让位');
+  assert.equal(store.get(b.id).source.prevCard, c.id, '乙改指丙——链序 甲→丙→乙');
+  // 环检：把甲指到乙——甲→丙→乙→甲 成环，该拒
+  const bad = await dispatch(null, store, null, null, 'relink', { id: a.id, prevCard: b.id });
+  assert.equal(bad.ok, false, '成环的接链该拒');
+  // 摘链：清空丙的前驱，乙还指着丙（各针独立）
+  await dispatch(null, store, null, null, 'relink', { id: c.id, prevCard: null });
+  assert.equal(store.get(c.id).source.prevCard, null, '摘链清针');
 });
 
 console.log('\n' + passed + ' 项通过 · 数据目录 ' + dir);

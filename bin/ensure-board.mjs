@@ -18,10 +18,10 @@ import { scopeKeyFor } from '../lib/scope.mjs';
 import { devinBoardOpen } from '../lib/devin-open.mjs';
 import { ensureServer } from '../lib/ensure-server.mjs';
 import { lastTurn } from '../lib/devin-turn.mjs';
-import { ensureWorkspace } from '../lib/workspaces.js';
+import { ensureWorkspace, workspaceForSession } from '../lib/workspaces.js';
 import { TIP_PROMPT, parseTips, parseBoundary, readTips } from '../lib/tips.js';
 import { recordTurnBoundary, openMeeting } from '../lib/meetings.mjs';
-import { settleTips, turnCovered, markCovered, callModel, pendingJudges, emitMeetingCards } from '../index.js';
+import { settleTips, turnCovered, markCovered, callModel, pendingJudges, emitMeetingCards, recallContext } from '../index.js';
 import { Store, defaultDataDir } from '../store.js';
 import { normalizeKinds } from '../core.js';
 
@@ -60,14 +60,31 @@ let sessionId = '';
 try { sessionId = String(JSON.parse(input).session_id || ''); } catch { /* 空 stdin */ }
 if (!sessionId) sessionId = (activeSession() || {}).id || '';
 
-/** 往 agent 上下文注一句话（UserPromptSubmit 的 additionalContext 通道）。 */
+/** 往 agent 上下文注一句话（UserPromptSubmit 的 additionalContext 通道）。只发一发。 */
+let injected = false;
 const inject = text => {
+  if (injected) return;
+  injected = true;
   try {
     process.stdout.write(JSON.stringify({
       hookSpecificOutput: { hookEventName: 'UserPromptSubmit', additionalContext: text }
     }));
   } catch { /* 注不进去就算了 */ }
 };
+
+/**
+ * 回灌块：在制行（常驻）+ 上一轮的贴当查询撞他卡切片/鉴碎片（按需），
+ * 列空顺手补位。注入那一刻现算——吃完收账/出卡的最新账。零模型调用。
+ */
+function recallBlock() {
+  try {
+    const ws = sessionId ? workspaceForSession(dataDir, sessionId) : null;
+    if (!ws) return '';
+    const rstore = new Store({ dataDir, kinds: normalizeKinds(null) }).load();
+    const rc = recallContext(rstore, ws.id);
+    return rc.lines.length ? '\nsaibo 板面：\n' + rc.lines.join('\n') : '';
+  } catch { return ''; }
+}
 
 /** 模型装配（一次定型）：dataDir/model.json > 环境变量 > 无（走鞭策/host）。 */
 function modelConfig() {
@@ -101,7 +118,7 @@ async function harvestLastTurn(sid) {
   if (turnCovered(store, sid, turn.userNodeId)) return;
   const model = resolveModel();
   if (!model) {
-    inject('saibo：上一轮还没收账。本轮收尾请把「助手输出+这条用户消息」自蒸馏调 saibo.record_turn（tips 参数：判词行 TOPIC | unchanged|新题 和 CLOSED | yes|no，贴士每行一条 STATE | CONTENT，规范见 saibo.tip_spec）。');
+    inject('saibo：上一轮还没收账。本轮收尾请把「助手输出+这条用户消息」自蒸馏调 saibo.record_turn（tips 参数：判词行 TOPIC | unchanged|新题 和 CLOSED | yes|no，贴士每行一条 STATE | CONTENT，规范见 saibo.tip_spec）。' + recallBlock());
     return;
   }
   try {
@@ -130,10 +147,13 @@ async function harvestLastTurn(sid) {
     const pjNote = Object.keys(pj).length
       ? `另有 ${Object.keys(pj).length} 个会散案情待签名——案情在 record_turn/board_view 响应的 pendingJudges 里（贴束全文+前卡名），签完调 saibo.judge 递 {name,status}。`
       : '';
-    inject(`saibo 已自动收账上一轮（${tips.length} 贴，车间 ${ws.id}）——无需再调 saibo.record_turn。${pjNote}`);
+    inject(`saibo 已自动收账上一轮（${tips.length} 贴，车间 ${ws.id}）——无需再调 saibo.record_turn。${pjNote}` + recallBlock());
   } catch { /* 收账失败下轮再说，不挡用户 */ }
 }
 await harvestLastTurn(sessionId);
+
+// 收账没注（已收过/没轮）→ 回灌块单独递一发
+{ const rb = recallBlock(); if (rb) inject(rb.trim()); }
 
 const hit = await ensureServer({ dataDir, spawnPath: path.join(here, 'serve.mjs') });
 if (!hit) process.exit(0);

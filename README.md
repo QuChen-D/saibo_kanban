@@ -72,7 +72,7 @@ npx saibo-kanban saibo-serve --install   # 装系统自启（win/mac/linux 都�
 
 | 工具 | 干什么 |
 |---|---|
-| `board_view` | 看本车间的板：活卡（链尾投影）、沾边道、完结计数、页面网址 |
+| `board_view` | 看本车间的板：活卡（各卡按态站列）、沾边道、完结计数、页面网址 |
 | `record_turn` | 记一轮：传自己整理的要点（零 API）或原文（走模型） |
 | `consolidate` | 复盘巡检：抽鉴+链互撞查漏链（手动，平时不用） |
 | `judge` | 签会散案情：每案回签名、卡态（含 done） |

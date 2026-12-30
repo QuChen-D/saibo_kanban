@@ -151,63 +151,64 @@ function normText(s) {
 const TOOLS = [
   {
     name: 'board_view',
-    description: '车间看板：本道活卡（链尾投影）+沾边道+完结计数',
+    description: 'The workspace board: live cards standing in their status columns, plus related lanes and the done count.',
     inputSchema: { type: 'object', properties: {
-      sessionId: { type: 'string', description: '会话 id（定位本车间；空自动取宿主当前会话，再空看全局）' }
+      sessionId: { type: 'string', description: 'session id locating this workspace; empty = host current session, then global' }
     } }
   },
   {
     name: 'board_search',
-    description: '搜看板条目',
+    description: 'Search board cards.',
     inputSchema: { type: 'object', properties: {
       query: { type: 'string' }, limit: { type: 'number' }
     } }
   },
   {
     name: 'board_brief',
-    description: '看板摘要',
+    description: 'Board summary.',
     inputSchema: { type: 'object', properties: {
       scope: { type: 'string' }
     } }
   },
   {
     name: 'card_show',
-    description: '看一张卡：字段+修订史+它那条链的全部章（prevCard 顺指针回溯+后继）',
+    description: 'One card in full: fields, revision history, and every chapter of its chain (walking the card links backward and forward).',
     inputSchema: { type: 'object', properties: {
       id: { type: 'string' }
     }, required: ['id'] }
   },
   {
     name: 'tip_spec',
-    description: '贴士的书写规范（收贴士提示词原文）——自己蒸馏贴士前先拿这个看格式',
+    description: 'The note-writing spec (the verbatim prompt for distilling turns into notes) — read it before writing tips yourself.',
     inputSchema: { type: 'object', properties: {} }
   },
   {
     name: 'record_turn',
-    description: '记一回合。两条路：① 你自己把回合蒸馏成贴士，tips 传 TOPIC/CLOSED 判词行 + STATE|CONTENT 贴行（推荐，零 API，规范见 tip_spec）；② 只传 user+assistant 原文，交给 API 模型收（要有 key）。贴士落台账，判词驱动会段——会散出卡。',
+    description: 'Close out one turn. Two paths: 1) distill the turn yourself — pass tips as TOPIC/CLOSED verdict lines + STATE|CONTENT note lines (preferred, no API; format in tip_spec); 2) pass raw user+assistant text and let the API model distill (needs a key). Notes land in the ledger; verdicts cut the meeting — a closed meeting issues a card.',
     inputSchema: { type: 'object', properties: {
-      sessionId: { type: 'string', description: '会话/工作区标识，同一对话用同一个；空则自动取宿主当前会话' },
-      title: { type: 'string', description: '这个对话的显示名（空则用宿主会话名；变了就跟着改车间名）' },
-      user: { type: 'string', description: '这轮用户说的' },
-      assistant: { type: 'string', description: '这轮助手输出的' },
-      tips: { type: 'string', description: '你自己蒸馏的贴士：判词行 TOPIC|CLOSED + 每行 STATE | CONTENT' }
+      sessionId: { type: 'string', description: 'session/workspace id — same conversation keeps the same id; empty = host current session' },
+      title: { type: 'string', description: 'display name of this conversation (empty = host session name; renames the workspace)' },
+      user: { type: 'string', description: 'what the user said this turn' },
+      assistant: { type: 'string', description: 'what the assistant output this turn' },
+      tips: { type: 'string', description: 'your own distilled notes: TOPIC/CLOSED verdict lines + one STATE | CONTENT line each' }
     } }
   },
   {
     name: 'consolidate',
-    description: '手动收纳：改道复盘（抽鉴+链互撞巡检）——还没装，先把口子留着',
+    description: 'Manual review pass — not built yet, the slot is reserved.',
     inputSchema: { type: 'object', properties: {
-      sessionId: { type: 'string', description: '空则自动取宿主当前会话' }
+      sessionId: { type: 'string', description: 'empty = host current session' }
     } }
   },
   {
     name: 'judge',
-    description: '回签名：案情递到你这了（record_turn/board_view 响应的 pendingJudges）。案情带贴束全文+前卡名——签两笔：卡名（这整件事的名，当事人口吻，名词短语）+卡态；链指针撞库时已放好，不用你判。签完递回来——判三在人。',
+    description: 'A discussion ended; sign off its new card. You are given: what was discussed, the name of the card it continues, and possibly related older cards (id, name, current state). Do three things: name the new card, sign its current state, and sign a new state for any older card this discussion actually moved — unmoved cards need nothing.',
     inputSchema: { type: 'object', properties: {
-      cardRef: { type: 'string', description: 'pendingJudges 的键（workspaceId/meetingId）' },
-      cardId: { type: 'string', description: '或直接给卡 id' },
-      name: { type: 'string', description: '卡名：这整件事的名（名词短语，当事人口吻）；前卡名是起名参照' },
-      status: { type: 'string', description: '卡态：todo|in_progress|in_review|blocked|backlog|done；done 只在可交付物真做完时签，签错人回滚' }
+      cardRef: { type: 'string', description: 'key of the pending entry (a key in pendingJudges from other tool results)' },
+      cardId: { type: 'string', description: 'or the card id directly' },
+      name: { type: 'string', description: 'new card name: one plain sentence about what this card has to get done — a non-technical person must be able to understand it, no jargon' },
+      status: { type: 'string', description: 'new card state: todo|in_progress|in_review|blocked|backlog|done' },
+      flows: { type: 'array', description: 'older cards this discussion actually moved: [{id,status}]', items: { type: 'object', properties: { id: { type: 'string' }, status: { type: 'string' } } } }
     } }
   }
 ];
@@ -262,7 +263,17 @@ async function callTool(name, args) {
         chain.push({ id: next.id, title: next.title, status: next.status, archived: !!next.archived });
         cur = next;
       }
-      if (chain.length > 1) out.chain = chain;
+      if (chain.length > 1) {
+        for (const c of chain) c.current = c.id === item.id;
+        out.chain = chain;
+      }
+      // 鉴命中存指针——card_show 解出原文
+      if (item.precedents && item.precedents.length) {
+        const tipById = new Map(readTips(store.dataDir).map(t => [t.id, t]));
+        out.item = { ...item, precedents: item.precedents.map(p => ({
+          ...p, text: String((tipById.get(p.tipId) || {}).content || '')
+        })) };
+      }
       return out;
     }
     case 'tip_spec': {
@@ -341,7 +352,7 @@ async function callTool(name, args) {
     case 'judge': {
       const out = applyJudgment(store, {
         cardRef: args.cardRef, cardId: args.cardId,
-        name: args.name, status: args.status
+        name: args.name, status: args.status, flows: args.flows
       });
       notifyBoard();
       return out;

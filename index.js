@@ -20,7 +20,7 @@ import {
   readTips, tipsOfWorkspace
 } from './lib/tips.js';
 import { recordTurnBoundary, openMeeting } from './lib/meetings.mjs';
-import { COLLIDE_THRESHOLD, indexOfWorkspace, chainTail, workspaceOfItem } from './lib/collide.mjs';
+import { indexOfWorkspace, collideBallot, workspaceOfItem, CardIndex } from './lib/collide.mjs';
 import { relatedOf, saveRelated } from './lib/related.js';
 import { buildIndex, searchIndex } from './lib/recall.js';
 import { appendJudge, readJudges, clearJudge } from './lib/judges.mjs';
@@ -125,16 +125,41 @@ export async function dispatch(ctx, store, settings, turnState, method, args) {
         : (src && src.ref) || '';
       const pj = ref ? readJudges(store.dataDir)[ref] : null;
       if (pj) out.pendingJudge = pj;
-      // 卡链：prevCard 前驱 + 把我当 prevCard 的后继；supersededBy 老账照旧带
-      const safeGet = id => { try { return publicItem(store.get(id)); } catch { return null; } };
-      const prevId = (src && (src.prevCard || src.prev)) || '';
-      let nextId = item.supersededBy || '';
-      if (!nextId) {
-        const succ = [...store.items.values()].find(i =>
-          i.source && (i.source.prevCard === item.id || i.source.prev === item.id) && !i.supersededBy);
-        if (succ) nextId = succ.id;
+      // 卡链全链：prevCard 回溯到头再顺找后继，当前章标 current——
+      // supersededBy 老账也认（它也是一种前驱关系）
+      const prevOf = it => it && it.source && (it.source.prevCard || it.source.prev);
+      const byId = new Map([...store.items.values()].map(i => [i.id, i]));
+      const all = [];
+      let cur = item, guard = 0;
+      while (cur && guard++ < 50) {
+        all.unshift(cur);
+        const p = prevOf(cur);
+        cur = p ? (byId.get(p) || null) : null;
       }
-      out.chain = { prev: prevId ? safeGet(prevId) : null, next: nextId ? safeGet(nextId) : null };
+      cur = item; guard = 0;
+      while (cur && guard++ < 50) {
+        let nxt = cur.supersededBy ? byId.get(cur.supersededBy) : null;
+        if (!nxt) {
+          nxt = [...store.items.values()].find(i =>
+            !i.supersededBy && prevOf(i) === cur.id) || null;
+        }
+        if (!nxt) break;
+        all.push(nxt);
+        cur = nxt;
+      }
+      if (all.length > 1) {
+        out.chain = all.map(c => ({
+          id: c.id, title: String(c.title || ''), status: c.status,
+          archived: !!c.archived, current: c.id === item.id
+        }));
+      }
+      // 鉴命中存的是指针——详情出账时把贴士原文解出来摆着
+      if (item && item.precedents && item.precedents.length) {
+        const tipById = new Map(readTips(store.dataDir).map(t => [t.id, t]));
+        out.item.precedents = item.precedents.map(p => ({
+          ...p, text: String((tipById.get(p.tipId) || {}).content || '')
+        }));
+      }
       return out;
     }
     case 'create': {
@@ -155,6 +180,32 @@ export async function dispatch(ctx, store, settings, turnState, method, args) {
         source
       }, { by: 'human', note: '页面新建' });
       return { item: publicItem(item) };
+    }
+    case 'relink': {
+      // 插链手术：本卡 prevCard 指到目标前驱，原挂该前驱下的后继让位改指本卡——
+      // 链序=时间序，孤儿按发生的位次插回去；prevCard 空 = 摘链（只动本针）
+      const card = store.get(args.id);
+      const prev = String(args.prevCard || '').trim() || null;
+      if (prev === card.id) return { ok: false, error: '不能指自己' };
+      if (prev) {
+        store.get(prev);
+        // 环检：从目标前驱顺链往上爬，爬回本卡即成环
+        const byId = new Map([...store.items.values()].map(i => [i.id, i]));
+        let cur = prev, g = 0;
+        while (cur && g++ < 200) {
+          if (cur === card.id) return { ok: false, error: '指过去会成环' };
+          const c = byId.get(cur);
+          cur = c && c.source ? (c.source.prevCard || null) : null;
+        }
+      }
+      // 原后继先找出来（本卡改完指针就瞄不准它了）
+      const succ = prev
+        ? [...store.items.values()].find(i =>
+            i.id !== card.id && i.source && i.source.prevCard === prev)
+        : null;
+      store.relink(card.id, prev, { by: 'human', note: '插链' });
+      if (succ) store.relink(succ.id, card.id, { by: 'human', note: '插链让位' });
+      return { ok: true, item: publicItem(store.get(card.id)), moved: succ ? succ.id : null };
     }
     case 'update': {
       const result = store.update(args.id, args.patch || {}, {
@@ -403,14 +454,7 @@ export function boardView(store, args) {
 
   const laneOf = workspaceOfItem;
 
-  // 链投影：被别的卡 prevCard 指着的章不是链尾——板上只挂链尾，详情翻全链
-  const midChain = new Set();
-  for (const item of store.items.values()) {
-    if (item.archived) continue;
-    const prev = item.source && item.source.prevCard;
-    if (prev) midChain.add(prev);
-  }
-
+  // 各卡各站各列——指针归详情页的链视图，板面不认投影
   const live = [];
   // 三个计数：本道今日成 / 本道累计成 / 全区累计成
   let doneToday = 0;
@@ -431,7 +475,7 @@ export function boardView(store, args) {
       }
       continue;
     }
-    if (item.supersededBy || item.mergedInto || midChain.has(item.id)) continue;
+    if (item.supersededBy || item.mergedInto) continue;
     const lane = laneOf(item);
     if (!laneIds.has(lane)) continue;
     live.push({ ...publicItem(item), lane });
@@ -707,7 +751,7 @@ const CARD_SIGN_STATUSES = new Set(['todo', 'in_progress', 'in_review', 'blocked
  * 回来——会散案情签名这一刻才落卡（名/态/指针一并就位）；已落的补签名。
  * 旧管线的事目案情已废（线拆了），判三在人。
  */
-export function applyJudgment(store, { cardRef, cardId, name, status }) {
+export function applyJudgment(store, { cardRef, cardId, name, status, flows }) {
   const judges = readJudges(store.dataDir);
   const ref = cardRef || Object.keys(judges).find(k => k === cardId) || cardId;
   if (!ref) return { ok: false, error: '缺 cardRef/cardId' };
@@ -721,9 +765,9 @@ export function applyJudgment(store, { cardRef, cardId, name, status }) {
     const item = issueMeetingCard(store, {
       workspaceId: entry.workspaceId,
       meeting: { id: entry.meetingId, topic: entry.topic, seqLo: entry.seqLo, seqHi: entry.seqHi },
-      bundle: entry.bundle, prevCard: entry.prevCard,
+      bundle: entry.bundle, prevCard: entry.prevCard, precedents: entry.precedents,
       name: String(name || '').trim() || entry.topic,
-      status: String(status || '').trim()
+      status: String(status || '').trim(), flows
     });
     clearJudge(store.dataDir, ref);
     return { ok: true, item: publicItem(store.get(item.id)) };
@@ -731,10 +775,13 @@ export function applyJudgment(store, { cardRef, cardId, name, status }) {
   // 已落卡（api 路签过一遍）→ 补签名：名/态不一样才动
   const patch = {};
   if (name && existing.title !== String(name).trim()) patch.title = String(name).trim();
-  if (status && CARD_SIGN_STATUSES.has(status) && existing.status !== status) patch.status = status;
+  if (status && CARD_SIGN_STATUSES.has(status) && existing.status !== status) {
+    patch.status = queueStatus(store, entry.workspaceId, status, existing.id);
+  }
   if (Object.keys(patch).length && !existing.archived) {
     store.update(existing.id, patch, { expectedRev: existing.rev, by: 'ai', note: '签名（host）' });
   }
+  applyFlows(store, entry.workspaceId, flows, existing.id);
   if (patch.status === 'done' && !existing.archived) {
     try { store.archive(existing.id, { by: 'ai', note: '签名完结回盒' }); } catch { /* 已归档 */ }
   }
@@ -756,38 +803,85 @@ export function pendingJudges(store, workspaceId) {
 // ---------- 成卡链：会散 → 贴束 → 撞库机械放指针 → 递签两笔 → 落卡 ----------
 
 /** 签名调：案情=贴束+前卡名（起名参照物）；出两笔 NAME|STATUS。 */
-const MEETING_SIGN_PROMPT = `You are signing one chapter of a work saga.
-Below are the meeting's notes — the chapter's full content — and, when this
-chapter continues an earlier story, the previous card's name. PREV CARD is a
-naming reference only; the chain link is already decided mechanically.
+const MEETING_SIGN_PROMPT = `A discussion just ended. Close it out on the work board.
 
-Output exactly two lines:
-NAME: a noun phrase naming the whole matter these notes are about, in the
-  participants' own words — no jargon. If PREV CARD is the same matter
-  continuing, keep the name in its register.
-STATUS: one of todo | in_progress | in_review | blocked | backlog | done —
-  where the matter stands after this meeting, judged from the notes. Sign
-  "done" only when a deliverable is verifiably finished.`;
+INPUT
+NOTES — what was discussed; this is the new card's content.
+PREV CARD — the card this continues, if any; naming reference only.
+OTHER CARDS — related cards with id, name and current state.
+
+OUTPUT — one line each:
+NAME — one plain sentence: what this new card has to get done. A
+  non-technical person must be able to read it and understand the task —
+  no jargon, use the words the participants used.
+STATUS — the new card's state now: todo | in_progress | in_review |
+  blocked | backlog | done.
+MOVE — cardId state, one line for each OTHER CARD this discussion
+  actually moved. No move, no line.`;
 
 function parseMeetingSign(text) {
   const s = String(text || '');
   const pick = re => { const m = s.match(re); return m ? m[1].trim() : ''; };
   const status = pick(/^\s*STATUS\s*:\s*(\S+)/im).toLowerCase();
+  const flows = [];
+  for (const m of s.matchAll(/^\s*(?:MOVE|FLOW)\s*:\s*(\S+)\s+(\S+)\s*$/gim)) {
+    const st = m[2].toLowerCase();
+    if (m[1] && CARD_SIGN_STATUSES.has(st)) flows.push({ id: m[1], status: st });
+  }
   return {
     name: pick(/^\s*NAME\s*:\s*(.+)$/im),
-    status: CARD_SIGN_STATUSES.has(status) ? status : ''
+    status: CARD_SIGN_STATUSES.has(status) ? status : '',
+    flows
   };
 }
 
 /**
  * 签名落卡（会散章）：卡一出生名/态/指针全齐——正文=那段会的贴束，
- * prevCard 就是链。registry 给了就顺手注册，同批后散的会撞得到它。
+ * prevCard 就是链，precedents 是撞鉴的命中（纯算法挂卡面）。
+ * registry 给了就顺手注册，同批后散的会撞得到它。
  */
-function issueMeetingCard(store, { workspaceId, meeting, bundle, prevCard, name, status }, registry) {
-  const st = CARD_SIGN_STATUSES.has(status) ? status : 'todo';
+/** 在制闸：本车间里 excludeId 之外有没有活着的 in_progress 卡。 */
+function wipOccupied(store, workspaceId, excludeId) {
+  for (const c of store.items.values()) {
+    if (c.id === excludeId || c.archived) continue;
+    if (c.status === 'in_progress' && workspaceOfItem(c) === workspaceId) return true;
+  }
+  return false;
+}
+
+/** 程序签的 in_progress 列已占→落 todo 排队；人改的路不过这道闸。 */
+function queueStatus(store, workspaceId, status, excludeId) {
+  return status === 'in_progress' && wipOccupied(store, workspaceId, excludeId) ? 'todo' : status;
+}
+
+/** 执行 FLOW：签名判官顺笔改的相关老卡真态——坏行跳过不拖垮签名。 */
+function applyFlows(store, workspaceId, flows, selfId) {
+  const done = [];
+  for (const f of Array.isArray(flows) ? flows : []) {
+    const id = String(f && (f.id || f.cardId) || '');
+    const st = String(f && f.status || '').toLowerCase();
+    if (!id || id === selfId || !CARD_SIGN_STATUSES.has(st)) continue;
+    try {
+      const card = store.get(id);
+      if (!card || workspaceOfItem(card) !== workspaceId) continue;
+      const next = queueStatus(store, workspaceId, st, id);
+      store.update(id, { status: next }, { expectedRev: card.rev, by: 'ai', note: '签名FLOW' });
+      if (next === 'done' && !card.archived) {
+        try { store.archive(id, { by: 'ai', note: 'FLOW完结回盒' }); } catch { /* 已归档 */ }
+      }
+      done.push({ id, status: next });
+    } catch { /* 单条坏了不连坐 */ }
+  }
+  return done;
+}
+
+function issueMeetingCard(store, { workspaceId, meeting, bundle, prevCard, precedents, name, status, flows }, registry) {
+  const st = queueStatus(store, workspaceId,
+    CARD_SIGN_STATUSES.has(status) ? status : 'todo', null);
   const item = store.record({
     title: String(name || meeting.topic || '（未名）').slice(0, 200),
     kind: 'task', status: st, body: bundle,
+    precedents: precedents && precedents.length ? precedents : undefined,
     source: {
       type: 'meeting', workspaceId, meetingId: meeting.id,
       seqLo: meeting.seqLo ?? null, seqHi: meeting.seqHi ?? null,
@@ -802,14 +896,121 @@ function issueMeetingCard(store, { workspaceId, meeting, bundle, prevCard, name,
   if (st === 'done') {
     try { store.archive(item.id, { by: 'ai', note: '签名完结回盒' }); } catch { /* 已归档 */ }
   }
+  applyFlows(store, workspaceId, flows, item.id);
   return item;
 }
 
+/** 鉴库的矿石：搁+戒贴（属性贴将来从这格上扩）。阈值跟接链一档——擦边噪声实测 ≤1.0。 */
+const PRECEDENT_STATES = new Set(['shelved', 'rule']);
+const PRECEDENT_THRESHOLD = 1.5;
+
+/** 回灌参数：全是参数不是结构——K、地板阈、补位阈都这格，回放统一定档。 */
+const RECALL_K_CARD = 3;      // 卡道：撞中卡内摘贴行数
+const RECALL_K_PREC = 3;      // 鉴道：贴碎片条数
+const RECALL_FLOOR = 0.55;    // 地板阈：撞得不够像就不注
+const RECALL_PROMOTE = 1.5;   // 补位阈：撞得很像才自动上岗
+
 /**
- * 成卡主装配线：会散（recordTurnBoundary 返回的 closed）→ 贴束 → 撞库
- * top1≥阈值机械放 prevCard → 案情{贴束+前卡名}。judge=function 当场签
- * NAME|STATUS 落卡；'host' 或签不上 → 案情挂 pendingJudges 等宿主回签。
- * 零贴的会不出卡；同一场会已出过卡就跳过（幂等）。
+ * 回灌：上一轮的贴当查询，给下一轮递三行小料——
+ *   WIP     在制卡 id+名 + 它链上其余非done章（带态）——常驻，无查询也出
+ *   RELATED 查询→撞他卡（剔在制链）→集内再撞正文行摘片——带id当把手
+ *   PREC    查询→撞鉴集（搁+戒，剔本会贴）→原文碎片
+ * 顺手补位：在制列为空且查询撞得很像 → 非done卡里自动上岗一张。
+ */
+export function recallContext(store, workspaceId, { promote = true } = {}) {
+  const out = { query: '', lines: [], promoted: null };
+  if (!workspaceId) return out;
+
+  // 查询 = 上一轮落的贴（seqLo 最新那批）；零贴 → 卡道/鉴道空注，WIP 照出
+  const tips = readTips(store.dataDir).filter(t => t.workspaceId === workspaceId);
+  let maxSeq = -1;
+  for (const t of tips) {
+    const s = t.source && t.source.seqLo;
+    if (typeof s === 'number' && s > maxSeq) maxSeq = s;
+  }
+  const batch = tips.filter(t => t.source && t.source.seqLo === maxSeq);
+  out.query = batch.map(t => String(t.content || '')).join('\n').trim();
+
+  const registry = indexOfWorkspace(store.items.values(), workspaceId);
+  const open = openMeeting(store.dataDir, workspaceId);
+  const ownTips = new Set(open ? open.tipIds : []);
+  const prevOf = c => c.source && c.source.prevCard;
+
+  // 补位先于拼行——刚上岗的卡得出现在 WIP 行里
+  if (promote && out.query &&
+      !registry.cards.some(c => c.status === 'in_progress' && !c.archived)) {
+    const idx = new CardIndex();
+    for (const c of registry.cards) {
+      if (c.archived || c.status === 'done') continue;
+      idx.add(c.id, String(c.title || '') + '\n' + String(c.body || ''));
+    }
+    const hit = idx.query(out.query, { limit: 1, threshold: RECALL_PROMOTE })[0];
+    if (hit) {
+      try {
+        store.update(hit.cardId, { status: 'in_progress' },
+          { expectedRev: registry.byId.get(hit.cardId).rev, by: 'ai', note: '补位上岗' });
+        out.promoted = hit.cardId;
+        registry.byId.get(hit.cardId).status = 'in_progress';
+      } catch { /* 补不上就算 */ }
+    }
+  }
+
+  // WIP 行：在制卡 + 它那条链上其余非done章
+  const chainIds = new Set();
+  for (const wip of registry.cards.filter(c => c.status === 'in_progress' && !c.archived)) {
+    const chain = [wip];
+    let cur = wip, g = 0;
+    while (g++ < 50) { const p = prevOf(cur); if (!p) break; const c = registry.byId.get(p); if (!c) break; chain.unshift(c); cur = c; }
+    cur = wip; g = 0;
+    while (g++ < 50) {
+      const n = registry.cards.find(c => !c.archived && prevOf(c) === cur.id);
+      if (!n) break; chain.push(n); cur = n;
+    }
+    for (const c of chain) chainIds.add(c.id);
+    const rest = chain.filter(c => c.id !== wip.id && c.status !== 'done' && !c.archived);
+    out.lines.push('WIP ' + wip.id + ' "' + wip.title + '"'
+      + rest.map(c => ' | ' + c.id + ' [' + c.status + '] ' + c.title).join(''));
+  }
+
+  if (out.query) {
+    // 卡道：撞他卡（剔在制链），集内再撞正文行摘片
+    const cardIndex = new CardIndex();
+    for (const c of registry.cards) {
+      if (chainIds.has(c.id) || c.archived) continue;
+      cardIndex.add(c.id, String(c.title || '') + '\n' + String(c.body || ''));
+    }
+    const hit = cardIndex.query(out.query, { limit: 1, threshold: RECALL_FLOOR })[0];
+    if (hit) {
+      const card = registry.byId.get(hit.cardId);
+      const rows = String(card.body || '').split('\n').map(s => s.trim()).filter(Boolean);
+      const rowIndex = new CardIndex();
+      rows.forEach((r, i) => rowIndex.add(String(i), r));
+      const slices = rowIndex.query(out.query, { limit: RECALL_K_CARD, threshold: RECALL_FLOOR })
+        .map(h => rows[Number(h.cardId)]);
+      out.lines.push('RELATED ' + card.id + ' "' + card.title + '"'
+        + (slices.length ? ': ' + slices.join(' / ') : ''));
+    }
+    // 鉴道：搁+戒贴碎片，剔本会
+    const tipById = new Map(tips.map(t => [t.id, t]));
+    const precIndex = new CardIndex();
+    for (const t of tips) {
+      if (!PRECEDENT_STATES.has(String(t.state || 'note')) || ownTips.has(t.id)) continue;
+      precIndex.add(t.id, String(t.content || ''));
+    }
+    for (const h of precIndex.query(out.query, { limit: RECALL_K_PREC, threshold: RECALL_FLOOR })) {
+      const t = tipById.get(h.cardId);
+      if (t) out.lines.push('PREC [' + t.state + '] ' + String(t.content || ''));
+    }
+  }
+  return out;
+}
+
+/**
+ * 成卡主装配线：会散（recordTurnBoundary 返回的 closed）→ 贴束 →
+ * 贴士票箱（每贴独立撞卡计票）票王机械放 prevCard → 案情{贴束+前卡名}；
+ * 顺手拿贴束撞鉴库（搁+戒贴），命中挂卡面——纯算法零调用。
+ * judge=function 当场签 NAME|STATUS 落卡；'host' 或签不上 → 案情挂
+ * pendingJudges 等宿主回签。零贴的会不出卡；同会已出过卡跳过（幂等）。
  */
 export async function emitMeetingCards(store, workspaceId, meetings, judge) {
   if (!workspaceId || !Array.isArray(meetings) || !meetings.length) return;
@@ -817,6 +1018,28 @@ export async function emitMeetingCards(store, workspaceId, meetings, judge) {
     const tips = readTips(store.dataDir).filter(t => t.workspaceId === workspaceId);
     const tipById = new Map(tips.map(t => [t.id, t]));
     const registry = indexOfWorkspace(store.items.values(), workspaceId);
+    // 鉴命中索引：搁+戒贴逐条当文档——鉴库立账前先用矿石
+    const precIndex = new CardIndex();
+    for (const t of tips) {
+      if (PRECEDENT_STATES.has(String(t.state || 'note'))) {
+        precIndex.add(t.id, String(t.content || ''));
+      }
+    }
+    // 撞鉴时把本场会自己的贴剔掉——它还不是先例，是正文
+    const precedentsOf = (text, ownTipIds) => {
+      if (!precIndex.size()) return [];
+      const own = new Set(ownTipIds);
+      return precIndex.query(text, { limit: 6, threshold: PRECEDENT_THRESHOLD })
+        .filter(h => !own.has(h.cardId))
+        .slice(0, 3)
+        .map(h => {
+          const t = tipById.get(h.cardId);
+          return t && {
+            tipId: t.id, kind: String(t.state || ''),
+            score: Number(h.score.toFixed(2))
+          };
+        }).filter(Boolean);
+    };
     for (const m of meetings) {
       if (!m.tipIds || !m.tipIds.length) continue;
       if (registry.cards.some(c => c.source && c.source.meetingId === m.id)) continue;
@@ -824,27 +1047,39 @@ export async function emitMeetingCards(store, workspaceId, meetings, judge) {
         .map(t => String(t.state || 'note').toUpperCase() + ' | ' + String(t.content || ''))
         .join(LF);
       if (!bundle.trim()) continue;
-      const hits = registry.index.query(String(m.topic || '') + '\n' + bundle,
-        { limit: 1, threshold: COLLIDE_THRESHOLD });
+      // 票箱：每张贴独立撞卡计票，票王的卡接 prevCard——撞中谁接谁，
+      // 不再恒接链尾；票箱空 = 没有证人举手，独立成章
+      const hit = collideBallot(registry.index,
+        m.tipIds.map(id => tipById.get(id)).filter(Boolean).map(t => String(t.content || '')));
       let prevCard = null, prevCardName = '', score = 0;
-      if (hits.length) {
-        const tail = chainTail(registry.cards, hits[0].cardId);
-        const prev = registry.byId.get(tail);
-        prevCard = tail;
+      if (hit) {
+        const prev = registry.byId.get(hit.cardId);
+        prevCard = hit.cardId;
         prevCardName = prev ? String(prev.title || '') : '';
-        score = hits[0].score;
+        score = hit.score;
       }
+      // 相关卡名单=票箱名次顺手递签——判官顺手判老卡真态的料；
+      // 已归档的剔掉——改不动的卡递进去纯噪声
+      const related = (hit ? hit.box : [])
+        .map(([id]) => registry.byId.get(id)).filter(c => c && !c.archived)
+        .slice(0, 5)
+        .map(c => ({ id: c.id, title: String(c.title || ''), status: c.status }));
+      const precedents = precedentsOf(bundle, m.tipIds);
       if (typeof judge === 'function') {
         try {
           const out = await judge({
             system: MEETING_SIGN_PROMPT,
-            user: 'PREV CARD: ' + (prevCardName || 'none') + '\n\nMEETING NOTES:\n' + bundle
+            user: 'PREV CARD: ' + (prevCardName || 'none')
+              + '\n\nOTHER CARDS:\n' + (related.length
+                  ? related.map(c => '- ' + c.id + ' ' + c.title + '（' + c.status + '）').join('\n')
+                  : 'none')
+              + '\n\nMEETING NOTES:\n' + bundle
           });
           const sig = parseMeetingSign(out && out.text);
           if (sig.name || sig.status) {
             issueMeetingCard(store, {
-              workspaceId, meeting: m, bundle, prevCard,
-              name: sig.name || m.topic, status: sig.status
+              workspaceId, meeting: m, bundle, prevCard, precedents,
+              name: sig.name || m.topic, status: sig.status, flows: sig.flows
             }, registry);
             continue;
           }
@@ -852,7 +1087,7 @@ export async function emitMeetingCards(store, workspaceId, meetings, judge) {
       }
       appendJudge(store.dataDir, workspaceId + '/' + m.id, {
         kind: 'meeting', workspaceId, meetingId: m.id, topic: m.topic,
-        prevCard, prevCardName, score,
+        prevCard, prevCardName, score, precedents, related,
         seqLo: m.seqLo ?? null, seqHi: m.seqHi ?? null,
         tipCount: m.tipIds.length, bundle
       });
@@ -1390,7 +1625,8 @@ function publicItem(item) {
     updatedAt: item.updatedAt,
     supersededBy: item.supersededBy,
     mergedInto: item.mergedInto,
-    source: item.source || null
+    source: item.source || null,
+    precedents: item.precedents || null
   };
 }
 

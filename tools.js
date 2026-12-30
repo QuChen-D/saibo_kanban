@@ -185,6 +185,7 @@ function publicItem(item) {
     rev: item.rev,
     updatedAt: item.updatedAt,
     supersededBy: item.supersededBy,
-    mergedInto: item.mergedInto
+    mergedInto: item.mergedInto,
+    precedents: item.precedents || null
   };
 }

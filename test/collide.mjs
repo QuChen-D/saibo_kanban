@@ -4,7 +4,7 @@
  * 运行：node test/collide.mjs
  */
 import assert from 'node:assert/strict';
-import { CardIndex, tokenize } from '../lib/collide.mjs';
+import { CardIndex, tokenize, collideBallot, VOTE_FLOOR } from '../lib/collide.mjs';
 
 let passed = 0;
 const failures = [];
@@ -77,6 +77,37 @@ await ok('无关文本返回空或低分', () => {
   for (const [id, text] of CARDS) ix.add(id, text);
   const hits = ix.query('午饭吃什么');
   assert.ok(hits.length === 0 || hits[0].score < 1, '不相干的不该撞出高分');
+});
+
+// —— 贴士票箱：每贴独立撞卡计票，票多者先，同票比总分 ——
+// 桩索引按查询文本返命中名单，计票逻辑跟 BM25 打分解耦测
+const stubIndex = hitsByText => ({ query: text => hitsByText[text] || [] });
+
+await ok('票箱：多张贴指同一卡压过单贴撞中的别卡', () => {
+  // 三贴都摸到 a1（弱分），只有一贴撞中 b1（高分）→ 证人一致胜出
+  const ix = stubIndex({
+    t1: [{ cardId: 'a1', score: 1.2 }],
+    t2: [{ cardId: 'a1', score: 1.1 }],
+    t3: [{ cardId: 'a1', score: 1.0 }, { cardId: 'b1', score: 1.4 }]
+  });
+  const hit = collideBallot(ix, ['t1', 't2', 't3'], { floor: 0 });
+  assert.equal(hit.cardId, 'a1', '三票证人该赢过一票高声');
+  assert.equal(hit.votes, 3);
+  assert.ok(Math.abs(hit.score - 3.3) < 1e-9);
+});
+
+await ok('票箱：同票比总分；票箱空返回 null；单贴对同卡多次命中只记一票', () => {
+  const ix = stubIndex({
+    t1: [{ cardId: 'a1', score: 2.0 }],
+    t2: [{ cardId: 'b1', score: 3.0 }]
+  });
+  const hit = collideBallot(ix, ['t1', 't2'], { floor: 0 });
+  assert.equal(hit.cardId, 'b1', '1:1 平票时总分高的接');
+  assert.equal(collideBallot(ix, ['none'], { floor: 0 }), null);
+  const multi = stubIndex({ t: [{ cardId: 'a1', score: 2.0 }, { cardId: 'a1', score: 1.0 }] });
+  const h2 = collideBallot(multi, ['t'], { floor: 0 });
+  assert.equal(h2.votes, 1, '一贴对一卡至多一票');
+  assert.ok(Math.abs(h2.score - 2.0) < 1e-9, '取最高命中分');
 });
 
 if (failures.length) {

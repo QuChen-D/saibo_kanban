@@ -24,7 +24,8 @@ function emptyItem() {
   return {
     id: '', title: '', kind: 'task', status: 'backlog', scope: '', body: '', at: '',
     source: null, verified: false, archived: false,
-    rev: 0, createdAt: '', updatedAt: '', supersededBy: null, mergedInto: null
+    rev: 0, createdAt: '', updatedAt: '', supersededBy: null, mergedInto: null,
+    precedents: null
   };
 }
 
@@ -114,6 +115,12 @@ export class Store {
     item.body = assertBody(input.body);
     item.at = normalizeAt(input.at);
     item.source = normalizeSource(input.source);
+    item.precedents = Array.isArray(input.precedents) && input.precedents.length
+      ? input.precedents.map(p => ({
+          tipId: String(p.tipId || ''), kind: String(p.kind || ''),
+          score: Number(p.score) || 0
+        }))
+      : null;
     item.rev = 1;
     item.createdAt = now;
     item.updatedAt = now;
@@ -165,6 +172,31 @@ export class Store {
       note: context.note || '', changes, item: next
     });
     return { item: next, changed: true, changes };
+  }
+
+  /**
+   * 链指针修订：source.prevCard 不在 update 白名单里——插链/摘链手术走这格。
+   * 归档卡也允许改（修史不动事实，只动编排）。
+   */
+  relink(id, prevCard, context = {}) {
+    const by = context.by === 'human' ? 'human' : 'ai';
+    const current = this.get(id);
+    const prev = prevCard || null;
+    const old = (current.source && current.source.prevCard) || null;
+    if (old === prev) return { item: current, changed: false };
+    const next = {
+      ...current,
+      source: { ...(current.source || {}), prevCard: prev },
+      rev: current.rev + 1,
+      updatedAt: new Date().toISOString()
+    };
+    this.append({
+      v: SCHEMA_VERSION, id, rev: next.rev, time: next.updatedAt, by,
+      note: context.note || '链指针修订',
+      changes: { 'source.prevCard': { from: old, to: prev } },
+      item: next
+    });
+    return { item: next, changed: true };
   }
 
   /** 人点「接受」：verified=true。 */

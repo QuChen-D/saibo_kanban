@@ -150,6 +150,7 @@ window.__ModuleLoader__.load({
       const [laneOpen, setLaneOpen] = useState(() => new Set());
       const [queueOpen, setQueueOpen] = useState(false);
       const [doneOpen, setDoneOpen] = useState(false);
+      const [relinkTo, setRelinkTo] = useState('');
       const fileRef = useRef(null);
       const toastTimer = useRef(null);
 
@@ -389,19 +390,56 @@ window.__ModuleLoader__.load({
               ? h('div', { style: { fontSize: 12, color: 'var(--dsw-alias-label-secondary,#6b7280)' } },
                 '出自会「' + (detail.item.source.topic || detail.item.source.meetingId) + '」')
               : null),
-          // 卡链：同一篇故事的上下页
-          detail.chain && (detail.chain.prev || detail.chain.next) ? h('div', { className: 'sk-field' },
+          // 卡链：同一篇故事的全章——当前卡亮在自己的指针位上
+          detail.chain && detail.chain.length ? h('div', { className: 'sk-field' },
             h('label', null, '卡链'),
-            h('div', { style: { display: 'flex', gap: 10, fontSize: 12.5 } },
-              detail.chain.prev ? h('a', {
-                style: { cursor: 'pointer' },
-                onClick: () => openCard(detail.chain.prev.id)
-              }, '← 前任：' + detail.chain.prev.title) : null,
-              detail.chain.next ? h('a', {
-                style: { cursor: 'pointer' },
-                onClick: () => openCard(detail.chain.next.id)
-              }, '后任：' + detail.chain.next.title + ' →') : null)
+            h('div', { style: { display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12.5 } },
+              detail.chain.map((c, i) => h('a', {
+                key: i,
+                style: {
+                  cursor: 'pointer',
+                  fontWeight: c.current ? 650 : 400,
+                  color: c.current
+                    ? 'var(--dsw-alias-accent,#d97706)'
+                    : (c.archived ? 'var(--dsw-alias-label-tertiary,#9ca3af)' : 'inherit')
+                },
+                onClick: () => openCard(c.id)
+              }, (c.current ? '▸ ' : '  ') + c.title + '（' + statusLabel(c.status) + '）')))
           ) : null,
+          // 插链手术：孤儿并进链、错链摘针——本卡指到目标前驱，原后继自动让位
+          h('div', { className: 'sk-field' },
+            h('label', null, '链指针'),
+            h('div', { style: { display: 'flex', gap: 6, fontSize: 12.5 } },
+              h('select', {
+                style: { flex: 1, fontSize: 12, padding: '3px 4px' },
+                value: relinkTo,
+                onChange: e => setRelinkTo(e.target.value)
+              },
+                h('option', { value: '' }, '（不指任何人 = 摘链/独立成链）'),
+                lanes.flatMap(l => l.items)
+                  .filter(c => c.id !== detail.item.id)
+                  .map(c => h('option', { key: c.id, value: c.id },
+                    statusLabel(c.status) + ' · ' + c.title + '（' + c.id + '）'))),
+              h('button', {
+                className: 'sk-btn',
+                onClick: () => api('relink', { id: detail.item.id, prevCard: relinkTo.trim() || null })
+                  .then(r => {
+                    if (r && r.ok === false) { setError(r.error || '接链失败'); return; }
+                    setRelinkTo('');
+                    return api('get', { id: detail.item.id }).then(d => { setDetail(d); return load(); });
+                  })
+                  .catch(e => setError(e.message))
+              }, '接'))) ,
+          // 鉴命中：出生时撞上的先例原文（搁+戒贴）——料摆着，判断在人
+          detail.item.precedents && detail.item.precedents.length
+            ? h('div', { className: 'sk-field' },
+                h('label', null, '鉴'),
+                detail.item.precedents.map((p, i) => h('div', {
+                  key: i, className: 'sk-body-text',
+                  style: { borderLeft: '3px solid var(--dsw-alias-accent,#d97706)', paddingLeft: 8, marginBottom: 6 }
+                }, h('span', { style: { fontSize: 11, color: 'var(--dsw-alias-label-secondary,#6b7280)' } },
+                    '[' + p.kind + ' ' + p.score + '] '), p.text)))
+            : null,
           // 会散待签案情：人看得见判官在判什么
           detail.pendingJudge ? h('div', { className: 'sk-field' },
             h('label', null, '会散案情（待签名）'),
