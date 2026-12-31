@@ -30,7 +30,6 @@ import { TIP_PROMPT, readTips } from '../lib/tips.js';
 import { openMeeting } from '../lib/meetings.mjs';
 import { workspaceForSession, appendWorkspace, newWorkspaceId, scopeOfSession, ensureWorkspace } from '../lib/workspaces.js';
 import { fingerprintOfText } from '../lib/fingerprint.js';
-import { startBoardServer, notifyBoard } from '../lib/board-http.mjs';
 import { ensureServer } from '../lib/ensure-server.mjs';
 import { hostSession, sessionExists } from '../lib/host-session.mjs';
 import { latestUserNode } from '../lib/devin-turn.mjs';
@@ -89,19 +88,15 @@ const fakeCtx = {
 };
 
 /**
- * 看板页内嵌在 MCP 进程里：Devin 没有 UI 挂载面，浏览器标签页就是
- * 「边对话边看看板」的落点。会话起→server 起→页就有；SAIBO_NO_PAGE=1 关掉。
- * 端口被占自动顺延（多会话各起各的）。
+ * 板服务只由独立 serve.mjs 当家（detached 进程）：命不归 MCP——本会话
+ * 重启/插件更新杀不掉它，页面 SSE 不断、观众桶不清零。MCP 起时 ensure
+ * 一把：没在跑或在跑旧版就换血重拉。SAIBO_NO_PAGE=1 关掉整条页面线。
  */
+const SPAWN_PATH = path.join(path.dirname(fileURLToPath(import.meta.url)), 'serve.mjs');
 let boardUrl = '';
 if (process.env.SAIBO_NO_PAGE !== '1') {
-  const started = await startBoardServer({
-    store, dataDir, apiKey,
-    port: Number(process.env.SAIBO_SERVE_PORT || 3210)
-  });
-  boardUrl = started.url;
-  // 页面只起服务不弹浏览器——在 Devin 里由 agent 用宿主预览面板打开，
-  // 独立跑 serve.mjs 的人才需要浏览器标签页（那边自己带开页逻辑）
+  const hit = await ensureServer({ dataDir, spawnPath: SPAWN_PATH });
+  if (hit) boardUrl = `http://localhost:${hit.port}`;
 }
 
 /** Devin 会话的 seq 计数：每会话一条递增流水，seq 指针才有处指。 */
@@ -217,7 +212,6 @@ const TOOLS = [
  * 发送就是对账扳机（跟 Devin 钩子同一条语义，全域通用）：每次工具调用
  * 顺手查板服务出处——还是旧版残留就杀掉重拉。节流 30s + 后台跑，不挡调用。
  */
-const SPAWN_PATH = path.join(path.dirname(fileURLToPath(import.meta.url)), 'serve.mjs');
 let lastSweep = 0;
 function freshnessSweep() {
   if (Date.now() - lastSweep < 30_000) return;
@@ -324,7 +318,6 @@ async function callTool(name, args) {
         : await harvestTurn(store, { workspaceId: ws.id, sessionId: sid, pair }, call, undefined, aux);
       const segs = aux.segs || { closed: [], current: null };
       markCovered(dataDir, sid, seq, seq);
-      notifyBoard();
       const out = {
         ok: true, workspace: ws.id, seq, tips: texts ? texts.length : 0, texts: texts || [],
         currentTopic: segs.current ? segs.current.topic : 'none',
@@ -340,7 +333,6 @@ async function callTool(name, args) {
         cardRef: args.cardRef, cardId: args.cardId,
         name: args.name, status: args.status, flows: args.flows
       });
-      notifyBoard();
       return out;
     }
     case 'consolidate': {
@@ -349,7 +341,6 @@ async function callTool(name, args) {
       const sid = s.id;
       if (!sid) return { ok: false, error: 'sessionId 不能空（也没从宿主解析到当前会话）' };
       const out = await consolidateWorkspace(fakeCtx, store, { sessionId: sid }, {});
-      notifyBoard();
       return { ok: true, ...out };
     }
     default:
@@ -375,7 +366,7 @@ async function handle(msg) {
           capabilities: { tools: {} },
           serverInfo: { name: 'saibo-kanban', version: pkg.version },
           instructions: boardUrl
-            ? '赛博看板页面已随本会话起在 ' + boardUrl + ' —— 项目窗口没板时值守会自动开进 IDE 内部浏览器，你只管用工具干活，不要把网址丢给用户当作业。'
+            ? '赛博看板页面服务在 ' + boardUrl + ' —— 项目窗口没板时值守会自动开进 IDE 内部浏览器，你只管用工具干活，不要把网址丢给用户当作业。'
             : '赛博看板 MCP 已起（看板页未开启）。'
         });
         return;

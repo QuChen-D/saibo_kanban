@@ -15,7 +15,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { sessionProject, activeSession } from '../lib/host-session.mjs';
 import { scopeKeyFor } from '../lib/scope.mjs';
-import { devinBoardOpen } from '../lib/devin-open.mjs';
+import { pickBoardHost, openIntoHost } from '../lib/devin-open.mjs';
 import { ensureServer } from '../lib/ensure-server.mjs';
 import { lastTurn } from '../lib/devin-turn.mjs';
 import { ensureWorkspace, workspaceForSession } from '../lib/workspaces.js';
@@ -143,15 +143,30 @@ await harvestLastTurn(sessionId);
 const hit = await ensureServer({ dataDir, spawnPath: path.join(here, 'serve.mjs') });
 if (!hit) process.exit(0);
 
-// 观看桶 = 章：这个项目发消息就问「project:dir 这桶有没有人看」
+// 观看桶 = 章，章跟落点窗走：项目会话→project:proj；无 cwd 会话→它页要落的
+// 那扇窗的项目桶（页在哪窗就认哪窗的项目，session: 章只剩落点连项目都没有的
+// 兜底）——无章会话的页并进落点窗桶里，跟项目页同一个身份，不再各自为政。
+// board-landings.json 记下盖过的章：无 cwd 会话不用每条消息都探窗。
 const proj = sessionProject(sessionId) || '';
-const scope = proj ? `project:${proj}` : `session:${sessionId}`;
-if ((hit.ping.viewers || {})[scope] > 0) process.exit(0);
+const landingsFile = path.join(dataDir, 'board-landings.json');
+let landings = {};
+try { landings = JSON.parse(fs.readFileSync(landingsFile, 'utf8')) || {}; } catch { /* 头一遭 */ }
+let scope = proj ? `project:${proj}` : String((landings[sessionId] || {}).scope || '');
+if (scope && (hit.ping.viewers || {})[scope] > 0) process.exit(0);
+
+const host = await pickBoardHost(proj);
+if (!host) process.exit(0);
+if (!proj) {
+  scope = host.folders[0] ? `project:${host.folders[0]}` : `session:${sessionId}`;
+  landings[sessionId] = { scope };
+  try { fs.writeFileSync(landingsFile, JSON.stringify(landings)); } catch { /* 最好努力 */ }
+  if ((hit.ping.viewers || {})[scope] > 0) process.exit(0);
+}
 
 const marker = path.join(dataDir, `.last-board-open-${Buffer.from(scope).toString('hex').slice(0, 16)}`);
 try { if (Date.now() - fs.statSync(marker).mtimeMs < 60_000) process.exit(0); } catch { /* 没开过 */ }
 
-const opened = await devinBoardOpen(
+const opened = await openIntoHost(
   `http://localhost:${hit.port}/?sessionId=${encodeURIComponent(sessionId)}&scope=${encodeURIComponent(scope)}`,
-  proj);
+  host);
 if (opened) { try { fs.writeFileSync(marker, String(Date.now())); } catch { /* 最好努力 */ } }
