@@ -1475,27 +1475,30 @@ export async function callModel({ base, model, key, messages, timeoutMs, maxToke
  * 返回这轮贴士的检索文本（顺带检索当查询用），null=没收成。
  * DSH 走 harvestTips，Devin/MCP 直接调这个——引擎只有一份。
  */
-export async function harvestTurn(store, { workspaceId, sessionId, pair, startedAt }, call, trace, aux) {
-  trace = trace || (() => {});
-  const user = String((pair && pair.user) || '').trim();
-  const assistant = String((pair && pair.assistant) || '').trim();
-  if (!user) { trace('skip', { why: 'no-user' }); return null; }
-  if (!workspaceId) { trace('skip', { why: 'no-workspace' }); return null; }
-  if (typeof call !== 'function') { trace('skip', { why: 'no-call' }); return null; }
-
-  const cur = openMeeting(store.dataDir, workspaceId);
-  const out = await call({
+/**
+ * 蒸贴的模型入参：{system,user} 只装配这一次——
+ * API 走 HTTP 发出去，宿主走 inject 递进来；传输不同，编排同一。
+ */
+export function tipCallInput(curTopic, pair) {
+  return {
     system: TIP_PROMPT,
     user: [
-      'CURRENT TOPIC: ' + (cur ? cur.topic : 'none'), '',
-      '【这一回合里助手和工具的输出】', assistant || '（这是第一轮，还没有助手的回复）', '',
-      '【这一轮用户说的】', user
+      'CURRENT TOPIC: ' + (curTopic || 'none'), '',
+      '【这一回合里助手和工具的输出】', String((pair && pair.assistant) || '').trim() || '（这是第一轮，还没有助手的回复）', '',
+      '【这一轮用户说的】', String((pair && pair.user) || '')
     ].join(LF)
-  });
-  if (!out || !out.text) { trace('skip', { why: 'empty-model', reason: out && out.reason }); return null; }
+  };
+}
 
-  const tips = parseTips(out.text);
-  const boundary = parseBoundary(out.text);
+/**
+ * 模型产出 → 落账尾巴（公共工序）：蒸贴文本 → 贴/判词/切会/出卡。
+ * 文本从哪来不问——API 返回、宿主 record_turn 递回，进的是同一条管线。
+ * judge='host' 时案情挂 pendingJudges 等宿主签；judge=function 当场签。
+ */
+export async function settleTurnText(store, { workspaceId, sessionId, pair, startedAt }, text, judge, trace, aux) {
+  trace = trace || (() => {});
+  const tips = parseTips(text);
+  const boundary = parseBoundary(text);
   const texts = tips.length
     ? settleTips(store, { workspaceId, sessionId, pair, startedAt }, tips, trace)
     : [];
@@ -1509,7 +1512,22 @@ export async function harvestTurn(store, { workspaceId, sessionId, pair, started
   });
   if (aux) aux.segs = segs;
   // 会散出卡：本轮没贴也可能是散会轮（贴在前几轮落过了）——emit 在早退前跑
-  await emitMeetingCards(store, workspaceId, segs.closed, call || 'host');
+  await emitMeetingCards(store, workspaceId, segs.closed, judge || 'host');
+  return { tips, texts, segs };
+}
+
+export async function harvestTurn(store, { workspaceId, sessionId, pair, startedAt }, call, trace, aux) {
+  trace = trace || (() => {});
+  const user = String((pair && pair.user) || '').trim();
+  const assistant = String((pair && pair.assistant) || '').trim();
+  if (!user) { trace('skip', { why: 'no-user' }); return null; }
+  if (!workspaceId) { trace('skip', { why: 'no-workspace' }); return null; }
+  if (typeof call !== 'function') { trace('skip', { why: 'no-call' }); return null; }
+  const cur = openMeeting(store.dataDir, workspaceId);
+  const out = await call(tipCallInput(cur && cur.topic, { user, assistant }));
+  if (!out || !out.text) { trace('skip', { why: 'empty-model', reason: out && out.reason }); return null; }
+
+  const { tips, texts } = await settleTurnText(store, { workspaceId, sessionId, pair, startedAt }, out.text, call, trace, aux);
   // 模型说「没有」也是收过了——水位线照样往前推，下轮不重复收
   if (!tips.length) { trace('skip', { why: 'parse-empty' }); return []; }
   return texts;

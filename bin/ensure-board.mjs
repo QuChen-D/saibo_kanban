@@ -19,9 +19,8 @@ import { devinBoardOpen } from '../lib/devin-open.mjs';
 import { ensureServer } from '../lib/ensure-server.mjs';
 import { lastTurn } from '../lib/devin-turn.mjs';
 import { ensureWorkspace, workspaceForSession } from '../lib/workspaces.js';
-import { TIP_PROMPT, parseTips, parseBoundary, readTips } from '../lib/tips.js';
-import { recordTurnBoundary, openMeeting } from '../lib/meetings.mjs';
-import { settleTips, turnCovered, markCovered, callModel, pendingJudges, emitMeetingCards, recallContext } from '../index.js';
+import { openMeeting } from '../lib/meetings.mjs';
+import { tipCallInput, harvestTurn, turnCovered, markCovered, callModel, pendingJudges, recallContext } from '../index.js';
 import { Store, defaultDataDir } from '../store.js';
 import { normalizeKinds } from '../core.js';
 
@@ -116,38 +115,24 @@ async function harvestLastTurn(sid) {
   const ws = ensureWorkspace(dataDir, [sid], turn.pair.user, '');
   const store = new Store({ dataDir, kinds: normalizeKinds(null) }).load();
   if (turnCovered(store, sid, turn.userNodeId)) return;
+  // 模型调用只有一份：{system,user} 装配一次（引擎的 tipCallInput）——
+  // API 走 HTTP 发出去（harvestTurn 全程管线），宿主走 inject 递进来
+  // （完成产物经 record_turn.tips 回递，进同一条尾巴）。传输不同，编排同一。
+  const input = tipCallInput((openMeeting(dataDir, ws.id) || {}).topic, turn.pair);
   const model = resolveModel();
   if (!model) {
-    inject('saibo：上一轮还没收账。本轮收尾请把「助手输出+这条用户消息」自蒸馏调 saibo.record_turn（tips 参数：判词行 TOPIC | unchanged|新题 和 CLOSED | yes|no，贴士每行一条 STATE | CONTENT，规范见 saibo.tip_spec）。' + recallBlock());
+    inject('saibo：上一轮没收账——这是一次模型调用，请完成并把输出作为 tips 传给 saibo.record_turn（user/assistant 参数也填原文）：\n\nSYSTEM:\n'
+      + input.system + '\n\nUSER:\n' + input.user + recallBlock());
     return;
   }
   try {
-    const out = await model({
-      system: TIP_PROMPT,
-      user: ['CURRENT TOPIC: ' + ((openMeeting(dataDir, ws.id) || {}).topic || 'none'), '',
-        '【这一回合里助手和工具的输出】', turn.pair.assistant || '（空）', '',
-        '【这一轮用户说的】', turn.pair.user].join('\n')
-    });
-    const tips = parseTips((out && out.text) || '');
-    const texts = tips.length
-      ? settleTips(store, { workspaceId: ws.id, sessionId: sid, pair: turn.pair }, tips)
-      : [];
-    // 判词落会账本+会散出卡——跟 record_turn 的 API 路同一套工序
-    const tipIds = readTips(dataDir)
-      .filter(t => t.source && t.source.sessionId === sid && t.source.seqLo === turn.pair.seqLo)
-      .map(t => t.id);
-    const segs = recordTurnBoundary(dataDir, {
-      workspaceId: ws.id, seq: turn.pair.seqLo,
-      boundary: parseBoundary((out && out.text) || ''), tipIds,
-      fallbackTopic: (texts && texts[0] || '').slice(0, 60) || undefined
-    });
-    await emitMeetingCards(store, ws.id, segs.closed, model || 'host');
+    const texts = await harvestTurn(store, { workspaceId: ws.id, sessionId: sid, pair: turn.pair }, model);
     markCovered(dataDir, sid, turn.userNodeId, turn.userNodeId);
     const pj = pendingJudges(store, ws.id);
     const pjNote = Object.keys(pj).length
       ? `另有 ${Object.keys(pj).length} 个会散案情待签名——案情在 record_turn/board_view 响应的 pendingJudges 里（贴束全文+前卡名），签完调 saibo.judge 递 {name,status}。`
       : '';
-    inject(`saibo 已自动收账上一轮（${tips.length} 贴，车间 ${ws.id}）——无需再调 saibo.record_turn。${pjNote}` + recallBlock());
+    inject(`saibo 已自动收账上一轮（${(texts || []).length} 贴，车间 ${ws.id}）——无需再调 saibo.record_turn。${pjNote}` + recallBlock());
   } catch { /* 收账失败下轮再说，不挡用户 */ }
 }
 await harvestLastTurn(sessionId);

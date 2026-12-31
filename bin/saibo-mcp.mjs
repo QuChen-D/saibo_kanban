@@ -22,12 +22,12 @@ import { Store, defaultDataDir } from '../store.js';
 import { normalizeKinds } from '../core.js';
 import { createTools } from '../tools.js';
 import {
-  boardView, consolidateWorkspace, harvestTurn, settleTips, emitMeetingCards,
+  boardView, consolidateWorkspace, harvestTurn, settleTurnText,
   callModel, markCovered, turnCovered,
   applyJudgment, pendingJudges
 } from '../index.js';
-import { TIP_PROMPT, parseTips, parseBoundary, readTips } from '../lib/tips.js';
-import { recordTurnBoundary, openMeeting } from '../lib/meetings.mjs';
+import { TIP_PROMPT, readTips } from '../lib/tips.js';
+import { openMeeting } from '../lib/meetings.mjs';
 import { workspaceForSession, appendWorkspace, newWorkspaceId, scopeOfSession, ensureWorkspace } from '../lib/workspaces.js';
 import { fingerprintOfText } from '../lib/fingerprint.js';
 import { startBoardServer, notifyBoard } from '../lib/board-http.mjs';
@@ -316,27 +316,13 @@ async function callTool(name, args) {
         { seq, role: 'user', text: user, time: new Date().toISOString() }
       ]);
       const pair = { assistant, user, seqLo: seq, seqHi: seq };
-      let texts, segs;
-      if (tipsText) {
-        // 自蒸馏：Devin 自己就是模型——它写的贴士解析后直接落台账，零 API
-        texts = settleTips(store, { workspaceId: ws.id, sessionId: sid, pair }, parseTips(tipsText));
-        // 边界判词落会账本（自蒸馏路：判词在 tips 文本里，这侧自己落）
-        const boundary = parseBoundary(tipsText);
-        const tipIds = readTips(dataDir)
-          .filter(t => t.source && t.source.sessionId === sid && t.source.seqLo === seq)
-          .map(t => t.id);
-        segs = recordTurnBoundary(dataDir, {
-          workspaceId: ws.id, seq, boundary, tipIds,
-          fallbackTopic: (texts && texts[0] || '').slice(0, 60) || undefined
-        });
-        // 会散出卡：自蒸馏路的判官就是宿主自己（配了 API 就当场签）
-        await emitMeetingCards(store, ws.id, segs.closed, call || 'host');
-      } else {
-        // API 路：边界落账+成卡都在 harvestTurn 内做完，segs 走 aux 带出来
-        const aux = {};
-        texts = await harvestTurn(store, { workspaceId: ws.id, sessionId: sid, pair }, call, undefined, aux);
-        segs = aux.segs || { closed: [], current: null };
-      }
+      // 一条管线：宿主递的 tips=已完成的模型产出，API 路现场调模型——
+      // 进的同是 settleTurnText 那条尾巴（判官槽同规则：有 API 当场签）
+      const aux = {};
+      const texts = tipsText
+        ? (await settleTurnText(store, { workspaceId: ws.id, sessionId: sid, pair }, tipsText, call || 'host', undefined, aux)).texts
+        : await harvestTurn(store, { workspaceId: ws.id, sessionId: sid, pair }, call, undefined, aux);
+      const segs = aux.segs || { closed: [], current: null };
       markCovered(dataDir, sid, seq, seq);
       notifyBoard();
       const out = {
